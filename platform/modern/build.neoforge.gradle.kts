@@ -14,7 +14,8 @@ tasks.test { classpath += sourceSets.main.get().compileClasspath }
 // ModDev's Mojang repository filter predates the new 26.4 LWJGL modules.
 if (binaryPatches) repositories.maven("https://libraries.minecraft.net/") {
     name = "MojangLWJGL"
-    content { includeVersionByRegex("org\\.lwjgl", "lwjgl.*", ".*-mojang") }
+    // Shaderc and FreeType add a version qualifier after -mojang (e.g. -2026.5-rc1).
+    content { includeVersionByRegex("org\\.lwjgl", "lwjgl.*", ".+-mojang(?:-.+)?") }
 }
 
 neoForge {
