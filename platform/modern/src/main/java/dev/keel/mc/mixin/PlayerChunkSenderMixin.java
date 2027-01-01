@@ -101,7 +101,9 @@ abstract class PlayerChunkSenderMixin implements TrackedSender {
         if (pendingChunks.isEmpty()) {
             return;
         }
-        QuicChannel quic = channel instanceof QuicChannel q ? q : null;
+        QuicChannel quic = channel instanceof QuicChannel q && !q.usingTcp() ? q : null;
+        if (quic == null) keel$pacer = null;
+        else keel$tcp = null;
         var stats = quic == null ? null : quic.quicStats();
         if (!channel.isWritable() || (stats != null && stats.recovering())) {
             ci.cancel();

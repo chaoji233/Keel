@@ -42,6 +42,26 @@ import java.util.function.Supplier;
  * The game initializer runs only after the peer has accepted our Keel hello.
  */
 public final class QuicChannel extends AbstractChannel implements QuicConnectionListener {
+    /** Optional transport extension. Legacy Netty keeps the original QUIC-only path. */
+    public interface Routes {
+        Route open(QuicChannel game) throws IOException;
+        default void close() {}
+    }
+
+    public interface Route extends TcpStatus {
+        int CAPABILITY = 1 << 20;
+        byte[] fingerprint();
+        void pin(byte[] peer);
+        boolean tcp();
+        boolean send(ByteBuf data) throws IOException;
+        void receive(ByteBuf bytes) throws IOException;
+        boolean detached();
+        void close();
+    }
+
+    private Routes routes;
+    private volatile Route route;
+    private boolean awaitingPin;
     private static final ChannelMetadata METADATA = new ChannelMetadata(false);
     private static final int GATHER_LIMIT = 256 << 10;
     private static final int WRITE_LIMIT = 16 << 20;
@@ -93,6 +113,11 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
     /** Pin negotiation choices at accept time, leaving established streams untouched. */
     public static QuicServer.Acceptor acceptor(EventLoopGroup group, InetSocketAddress local,
                                                ChannelHandler initializer, Supplier<KeelConfig> settings, ServerMetrics metrics) {
+        return acceptor(group, local, initializer, settings, metrics, null);
+    }
+
+    public static QuicServer.Acceptor acceptor(EventLoopGroup group, InetSocketAddress local, ChannelHandler initializer,
+                                               Supplier<KeelConfig> settings, ServerMetrics metrics, Routes routes) {
         TerrainHistory history = settings.get().deltaHistoryEnabled() ? new TerrainHistory() : null;
         ClassLoader current = Thread.currentThread().getContextClassLoader();
         ClassLoader loader = current != null ? current : initializer.getClass().getClassLoader();
@@ -102,6 +127,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
                 return null;
             }
             QuicChannel channel = new QuicChannel(loop, new InetSocketAddress(host, port), local, initializer);
+            channel.routes = routes;
             if (metrics != null) metrics.attach(channel);
             if (history != null) {
                 history.attach(channel);
@@ -126,6 +152,10 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         return new QuicChannel(loop, remote, null, initializer);
     }
 
+    void routes(Routes routes) { this.routes = routes; }
+    Route route() { return route; }
+    public boolean usingTcp() { return route != null && route.tcp(); }
+
     ChannelPromise start(KeelConfig settings, BooleanSupplier claim) {
         this.claim = claim;
         boolean server = local != null;
@@ -138,7 +168,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
             int deadline = server ? 10000 : settings.quicTimeoutMillis();
             timeout = loop.schedule(() -> fail(new IOException("Keel handshake timeout")), deadline,
                     TimeUnit.MILLISECONDS);
-            session = KeelSession.create(settings, server, true);
+            session = KeelSession.create(settings, server, true, routes == null ? 0 : Route.CAPABILITY);
             if (!server) {
                 connection = QuicConnection.connect(remote, settings.congestion(), deadline,
                         settings.resumeGraceSeconds(), this);
@@ -173,7 +203,8 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
             loop.execute(() -> {
                 try {
                     if (open) {
-                        receive(copy);
+                        if (route == null) receive(copy);
+                        else route.receive(copy);
                     }
                 } catch (Exception e) {
                     fail(e);
@@ -192,7 +223,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         // Always enqueue, even if quinn accepted the write before JNI returned.
         try {
             loop.execute(() -> {
-                if (open && writePaused) {
+                if (open && writePaused && !usingTcp()) {
                     writePaused = false;
                     ((QuicUnsafe) unsafe()).resumeWrites();
                 }
@@ -206,7 +237,9 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
     public void onClosed(String reason) {
         if (open) {
             try {
-                loop.execute(() -> fail(new IOException(reason)));
+                loop.execute(() -> {
+                    if (open && (route == null || !route.detached())) fail(new IOException(reason));
+                });
             } catch (RejectedExecutionException ignored) {
                 // The event loop is already shutting down.
             }
@@ -256,7 +289,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         return dst;
     }
 
-    private void receive(ByteBuf bytes) throws IOException {
+    void receive(ByteBuf bytes) throws IOException {
         long started = System.nanoTime();
         wireBytesReceived += bytes.readableBytes();
         ByteBuf plain = decrypt == null ? null : alloc().directBuffer(bytes.readableBytes());
@@ -291,6 +324,14 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
             claim = null;
             capabilities = session.capabilities();
             KeelSession.activate(this, capabilities);
+            if (routes != null && supports(Route.CAPABILITY)) {
+                route = routes.open(this);
+                awaitingPin = true;
+                ByteBuffer pin = ByteBuffer.allocateDirect(32);
+                pin.put(route.fingerprint()).flip();
+                encode(pin, 32, false);
+            }
+            routes = null;
             // Merge adjacent flushes until read-complete or the next event-loop task.
             // Netty also flushes on close, loss of writability or the 32nd request.
             NettyTransport.initialize(this, initializer, WRITE_LIMIT);
@@ -324,6 +365,20 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
             data.release();
             throw e;
         }
+        if (awaitingPin) {
+            if (count < 32) {
+                data.release();
+                throw new NativeException("Incomplete transport fingerprint");
+            }
+            byte[] pin = new byte[32];
+            data.readBytes(pin);
+            route.pin(pin);
+            awaitingPin = false;
+            if (!data.isReadable()) {
+                data.release();
+                return;
+            }
+        }
         pipeline().fireChannelRead(data);
         pipeline().fireChannelReadComplete();
     }
@@ -348,7 +403,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
             KeelLog.warn(reason + " for " + remote);
             throw new IOException(reason);
         }
-        if (!writePaused && burst != null && out.current() != null && burst.defer(out)) return;
+        if (!writePaused && !usingTcp() && burst != null && out.current() != null && burst.defer(out)) return;
         while (!writePaused && out.current() != null) {
             ByteBuf first = (ByteBuf) out.current();
             if (!first.isReadable()) {
@@ -480,7 +535,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
 
     private void encode(ByteBuffer data, int length, boolean terrain) throws IOException {
         long started = System.nanoTime();
-        if (encrypt == null) {
+        if (encrypt == null && route == null) {
             int written = connection.writeSession(session, data, terrain);
             wireBytesSent += Math.abs(written);
             writePaused = written < 0;
@@ -499,11 +554,12 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
                 ByteBuffer buffer = wire.nioBuffer(0, count);
                 session.drainWire(buffer, 0, count);
                 if (encrypt == null) {
-                    writePaused = connection.send(buffer);
+                    writePaused = sendTransport(wire.writerIndex(count));
                 } else {
                     ByteBuf encrypted = alloc().directBuffer(count);
                     try {
-                        writePaused = connection.send(transform(encrypt, buffer, encrypted));
+                        transform(encrypt, buffer, encrypted);
+                        writePaused = sendTransport(encrypted.writerIndex(count));
                     } finally {
                         encrypted.release();
                     }
@@ -513,6 +569,19 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
                 wire.release();
             }
         }
+    }
+
+    private boolean sendTransport(ByteBuf data) throws IOException {
+        return route == null ? connection.send(data.nioBuffer()) : route.send(data);
+    }
+
+    boolean sendQuic(ByteBuffer data) throws NativeException { return connection.send(data); }
+
+    void routeWritable(boolean value) {
+        if (!open) return;
+        writePaused = !value;
+        if (value) ((QuicUnsafe) unsafe()).resumeWrites();
+        else NettyTransport.writable(unsafe().outboundBuffer(), false);
     }
 
     /** Negotiated application features, available when the pipeline becomes active. */
@@ -528,6 +597,10 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
 
     /** QUIC transport statistics, or {@code null} before the handshake and after close. Thread-safe. */
     public QuicStats quicStats() {
+        return usingTcp() ? null : pathStats();
+    }
+
+    QuicStats pathStats() {
         QuicConnection current = connection;
         try {
             return current == null ? null : current.stats();
@@ -558,6 +631,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
     protected void doClose() throws NativeException {
         open = false;
         active = false;
+        if (route != null) route.close();
         if (burst != null) burst.cancel();
         if (!ready.isDone()) {
             ready.tryFailure(new ClosedChannelException());

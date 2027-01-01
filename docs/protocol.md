@@ -103,6 +103,32 @@ encryption, excluding the replacement preface, TLS and cursor exchange.
 Each peer replays from the requested offset and then continues the stream
 inside TLS. Invalid offsets and stale attempts cannot replace a live socket.
 
+### Transport switching
+
+Bit 20 applies only to a login starting on QUIC. The first 32 decoded
+application bytes in each direction are the SHA-256 fingerprint of an
+ephemeral DER certificate, consumed before Minecraft sees the stream.
+A candidate socket on the original TCP port sends `00 4b 52 32` and the
+server fingerprint. It uses the same pinned mutual TLS 1.3 checks as
+[TCP recovery](#tcp-recovery). No new Minecraft login runs on this socket.
+
+Inside TLS, control records contain three big-endian 64-bit fields.
+A probe sends `(0, index, size)` for indices 0 through 2. The reply echoes
+the header followed by `size` zero bytes (0 or 4096). A positive first
+field requests a handoff. The request and reply each carry the same
+generation, the sender's logical receive cursor and the number of raw
+stream bytes sent on QUIC. Retries must increase the generation.
+
+The logical cursor counts Keel stream bytes including the original hello,
+outside the Minecraft ciphers. Each endpoint replays only the missing
+suffix. Bytes arriving late on QUIC up to the announced QUIC boundary are
+discarded before decoding. Beyond that boundary, the idle QUIC stream
+accepts 24-byte controls carrying a signed command, generation and value.
+Ping (`-1`) and load ping (`-5`) request an echoed timestamp (`-2`).
+Load replies prepend a padding control (`-6`) and 4096 zero bytes.
+Return (`-3`) and acceptance (`-4`) carry the receive cursors for replay
+back onto QUIC. Game bytes follow the acceptance in stream order.
+
 ## Handshake
 
 On QUIC, all supported Minecraft protocols use the common feature bitmap.
@@ -197,6 +223,7 @@ codec       := algorithm:u8 | level:i8 | window_log:u8
   [compact downlink batches](#compact-uplink).
   Bit 18 (`0x40000`) enables [clientbound packet fragments](#clientbound-packet-fragments).
   Bit 19 (`0x80000`) enables [TCP recovery](#tcp-recovery) on Minecraft 1.17 and later.
+  Bit 20 (`0x100000`) enables [transport switching](#transport-switching) on modern QUIC sessions.
   Ignore unknown bits and `ext`.
 
 ## Frames

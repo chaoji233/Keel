@@ -42,7 +42,7 @@ class ConfigStoreTest {
         ConfigStore store = new ConfigStore(file);
         Properties properties = new Properties();
         try (java.io.InputStream in = Files.newInputStream(file)) { properties.load(in); }
-        assertEquals(28, properties.size());
+        assertEquals(29, properties.size());
         assertEquals(properties.size(), ConfigOption.values().length);
         Map<ConfigOption, String> edits = new EnumMap<>(ConfigOption.class);
         for (ConfigOption option : ConfigOption.values()) {
@@ -57,6 +57,7 @@ class ConfigStoreTest {
                     break;
                 case FLAG: edits.put(option, "" + !Boolean.parseBoolean(option.fallback)); break;
                 case CONTROLLER: edits.put(option, "cubic"); break;
+                case PROTOCOL: edits.put(option, "tcp"); break;
                 case LIST: edits.put(option, "mod:recipes,mod:tags"); break;
             }
         }

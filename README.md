@@ -40,6 +40,8 @@ When [32 players joined together](docs/benchmarks/multiplayer.md#transport-compa
 2. Keep the Minecraft TCP port open. By default, QUIC uses UDP on the same port. Allow UDP in the firewall and forward it if you use port forwarding. Dedicated servers typically use `25565`. For LAN play, use the port shown when the host opens the world.
 3. Restart both sides and join as usual. Press **F3 + K** to check the connection. **Keel (QUIC)** or **Keel TCP** means Keel is active.
 
+In `/keel gui`, click **Client protocol** under **Network** to cycle through **Auto → TCP → QUIC**. Apply the change and reconnect. No operator permission is needed. Auto prefers QUIC and can test TCP if QUIC struggles during play. See [connection settings](docs/configuration.md#connection-settings) for requirements and limits.
+
 ## Version and protocol support
 
 The table lists the Minecraft versions, loaders and Java versions supported on the development branch. Match the full Minecraft version when choosing a JAR.

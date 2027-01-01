@@ -54,16 +54,16 @@ public final class FallbackConnector extends DefaultChannelPromise {
     }
 
     public static ChannelFuture connect(Bootstrap tcp, InetAddress host, int port, KeelConfig settings) {
-        return connect(tcp, host, port, settings, false, settings.quicEnabled());
+        return connect(tcp, host, port, settings, false, settings.clientQuicEnabled());
     }
 
     /** Only platforms that can route replacement sockets opt in to TCP recovery. */
     public static ChannelFuture connectGame(Bootstrap tcp, InetAddress host, int port, KeelConfig settings) {
-        return connect(tcp, host, port, settings, TcpGameChannel.enabled(settings), settings.quicEnabled());
+        return connect(tcp, host, port, settings, TcpGameChannel.clientEnabled(settings), settings.clientQuicEnabled());
     }
 
     public static ChannelFuture connectTcp(Bootstrap tcp, InetAddress host, int port, KeelConfig settings) {
-        return connect(tcp, host, port, settings, TcpGameChannel.enabled(settings), false);
+        return connect(tcp, host, port, settings, TcpGameChannel.clientEnabled(settings), false);
     }
 
     private static ChannelFuture connect(Bootstrap tcp, InetAddress host, int port, KeelConfig settings,
@@ -75,6 +75,9 @@ public final class FallbackConnector extends DefaultChannelPromise {
         int udpPort = settings.quicPort() == 0 ? port : settings.quicPort();
         QuicChannel quic = QuicChannel.client(loop, new InetSocketAddress(host, udpPort), tcp.config().handler());
         FallbackConnector result = new FallbackConnector(quic, loop, tcp.clone(loop), new InetSocketAddress(host, port));
+        if (resume && useQuic && settings.automaticProtocol() && settings.resumeGraceSeconds() > 0) {
+            quic.routes(game -> new TcpGameRoute(game, settings, result.bootstrap, result.remote, null));
+        }
         result.tcpGrace = resume ? settings.tcpResumeGraceSeconds() : 0;
         loop.execute(() -> result.start(loop, settings, useQuic));
         return result;
@@ -85,7 +88,9 @@ public final class FallbackConnector extends DefaultChannelPromise {
             loop.register(quic).addListener(done -> quic.close());
             return;
         }
-        delay = loop.schedule(this::startTcp, settings.tcpDelayMillis(), TimeUnit.MILLISECONDS);
+        // A fixed QUIC preference gets the full negotiation deadline before vanilla compatibility fallback.
+        delay = loop.schedule(this::startTcp, settings.automaticProtocol() ? settings.tcpDelayMillis()
+                : settings.quicTimeoutMillis(), TimeUnit.MILLISECONDS);
         if (!useQuic) {
             loop.register(quic).addListener(done -> quic.close());
             quicFailed = true;

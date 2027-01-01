@@ -4,6 +4,7 @@
 
 ### Added
 
+- Choose Auto, TCP or QUIC under Client protocol in `/keel gui`. On Minecraft 1.17 and later, compatible peers in Auto can move a struggling QUIC session to TCP and return to QUIC without another login.
 - Open `/keel gui` on every supported version to search, edit and reset settings. Operators can also edit dedicated server settings when both sides have Keel.
 - Keel TCP on Minecraft 1.17 and later can resume the same game session after a short network interruption. Both endpoints must support recovery. Set `tcp.resumeGraceSeconds=0` to disable it.
 - The traffic HUD now estimates protocol overhead and total bandwidth for vanilla TCP, Keel TCP and QUIC. Personal savings include protocol overhead. The HUD recognizes same-PC connections on Windows, including those using a LAN address.
@@ -12,8 +13,7 @@
 ### Changed
 
 - QUIC and Keel TCP share `network.congestion`, defaulting to BBR. Supported Linux TCP sockets apply it after negotiation and on recovery. Existing `quic.congestion` choices carry over.
-- The settings screen groups transport switches together, accepts algorithm names in search and shows automatic ports, window sizes and transport requirements.
-
+- The settings screen separates client protocol preference from server listeners, accepts algorithm names in search and shows automatic ports, window sizes and transport requirements.
 - Keel no longer adds network statistics to the F3 debug screen. Press F3 + K once for a compact traffic summary, twice for the detailed HUD and a third time to hide it.
 
 ### Performance

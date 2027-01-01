@@ -24,7 +24,7 @@ public final class ForgeUpgrade {
     }
 
     public static ForgeUpgrade start(Channel channel, boolean server, KeelConfig config) {
-        return !(channel instanceof QuicChannel) && config != null && config.tcpEnabled()
+        return !(channel instanceof QuicChannel) && config != null && (server ? config.tcpEnabled() : config.clientTcpEnabled())
                 && NativeLibrary.isAvailable() ? new ForgeUpgrade(server, config) : null;
     }
 

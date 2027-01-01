@@ -84,9 +84,10 @@ public final class TrafficTable {
         }
         streams(labels, compare, rx, tx, vanillaRx, vanillaTx);
         if (hasNetwork) {
-            rows.add(new Row(MUTED, labels.get(quic ? "keel.traffic.udp" : "keel.traffic.tcp_payload",
-                    TrafficFormat.rate(quic ? udpRate : rx.rate() + tx.rate())),
-                    labels.get("keel.traffic.payload_total", TrafficFormat.bytes(quic ? udpBytes : rx.bytes() + tx.bytes()))));
+            boolean mixed = metrics.route() != null && metrics.route().sent() > 0;
+            String payload = mixed ? "keel.traffic.mixed_payload" : quic ? "keel.traffic.udp" : "keel.traffic.tcp_payload";
+            rows.add(new Row(MUTED, labels.get(payload, TrafficFormat.rate(quic || mixed ? udpRate : rx.rate() + tx.rate())),
+                    labels.get("keel.traffic.payload_total", TrafficFormat.bytes(quic || mixed ? udpBytes : rx.bytes() + tx.bytes()))));
             network(labels, metrics.network().family(), metrics.transport(), compare, network, vanillaNetwork,
                     rx.rate() + tx.rate(), rx.bytes() + tx.bytes(),
                     vanillaRx.rate() + vanillaTx.rate(), vanillaRx.bytes() + vanillaTx.bytes());

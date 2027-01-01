@@ -44,6 +44,12 @@ The payload line shows measured bytes in both directions. TCP payload is the
 stream itself. QUIC's UDP payload already includes the stream, QUIC headers,
 ACKs, encryption tags, probes and retransmissions. Do not add these counters.
 
+After an automatic TCP probe, the payload row combines observed UDP and TCP
+payloads, including TLS setup, probes and replay. The first row shows the
+current game transport. Stream totals count each logical byte once across a
+handoff. Estimated IP totals include both paths, including QUIC keepalives
+while game traffic uses TCP.
+
 The IPv4 or IPv6 table estimates traffic at the IP layer. Read the rows
 according to what you want to compare.
 
@@ -171,7 +177,7 @@ a Keel name can appear under the loader's intermediary class name.
 Use an isolated world and a dedicated server bound to `127.0.0.1`. Install the
 matching production JAR on both sides. Check `/keel status`, then join with a
 graphical client and confirm the player's transport in `/keel stats`. Repeat
-with `quic.enabled=false` on the client for **Keel TCP**,
+with `network.protocol=tcp` on the client for **Keel TCP**,
 then remove Keel from the client for **Vanilla TCP**. On 1.7.10 and 1.12.2
 look for `Keel TCP Zstd` in the log. Restart the client between runs.
 
@@ -233,7 +239,7 @@ Use the following procedure to measure stream savings without recording packet
 contents. For IP traffic, collect independent network counters for both runs.
 
 1. Use copies of the same world and player state. Keep the modpack, compression threshold, view distance, route and player count fixed.
-2. Set both `quic.enabled=false` and `tcp.enabled=false` on both sides. Restart, join and verify **Vanilla TCP** in `/keel stats`.
+2. Set `network.protocol=vanilla` on the client. Restart, join and verify **Vanilla TCP** in `/keel stats`.
 3. Record client received and sent totals at the start and end of each interval. Separate login from ordinary play. Record chunk counts and activity alongside the totals.
 4. Restore the normal settings, restart and repeat with **QUIC** or **Keel TCP**. Note whether a disk cache was available. To measure a return visit, reconnect normally with the same profile and address.
 5. Divide each byte difference by the elapsed seconds. Calculate `100 × (1 − Keel rate / vanilla rate)`. Use the same direction and layer for both runs. Displayed counters are rounded.

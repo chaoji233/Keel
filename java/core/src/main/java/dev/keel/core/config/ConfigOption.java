@@ -13,9 +13,9 @@ import static dev.keel.core.config.ConfigOption.Side.*;
 
 /** The file parser, editor and server validation use the same keys and bounds. */
 public enum ConfigOption {
-    QUIC(NETWORK, BOTH, RESTART, "quic.enabled", true),
+    QUIC(NETWORK, SERVER, RESTART, "quic.enabled", true),
     PORT(NETWORK, BOTH, RESTART, "quic.port", 0, 0, 65535),
-    TCP(NETWORK, BOTH, CONNECT, "tcp.enabled", true),
+    TCP(NETWORK, SERVER, RESTART, "tcp.enabled", true),
     CONGESTION(NETWORK, BOTH, RESTART, "network.congestion", Kind.CONTROLLER, "bbr", 0, 7),
     GRACE(NETWORK, BOTH, RESTART, "quic.resumeGraceSeconds", 15, 0, 15),
     BATCH(NETWORK, SERVER, CONNECT, "quic.batchSmallWrites", true),
@@ -46,12 +46,13 @@ public enum ConfigOption {
     TRACE_LIMIT(RECORDING, BOTH, LIVE, "trace.maxMegabytes", 512, 1, 65536),
 
     // Append new options to preserve config_v1 wire IDs. The editor groups them for display.
-    TCP_GRACE(NETWORK, BOTH, RESTART, "tcp.resumeGraceSeconds", 15, 0, 15);
+    TCP_GRACE(NETWORK, BOTH, RESTART, "tcp.resumeGraceSeconds", 15, 0, 15),
+    PROTOCOL(NETWORK, CLIENT, CONNECT, "network.protocol", Kind.PROTOCOL, "auto", 0, 7);
 
     public enum Group { NETWORK, COMPRESSION, TERRAIN, SCHEDULING, PAYLOAD, RECORDING }
     public enum Side { CLIENT, SERVER, BOTH }
     public enum Apply { LIVE, CONNECT, RESTART }
-    public enum Kind { FLAG, INTEGER, CONTROLLER, LIST }
+    public enum Kind { FLAG, INTEGER, CONTROLLER, LIST, PROTOCOL }
 
     private static final Pattern CHANNEL = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+|legacy:[A-Za-z0-9_.|:-]{1,20}");
 
@@ -101,6 +102,11 @@ public enum ConfigOption {
             case CONTROLLER:
                 if (CongestionControl.fromName(value).name().equalsIgnoreCase(value)) return value.toLowerCase(Locale.ROOT);
                 break;
+            case PROTOCOL:
+                switch (value.toLowerCase(Locale.ROOT)) {
+                    case "auto": case "tcp": case "quic": case "vanilla": return value.toLowerCase(Locale.ROOT);
+                    default: throw new IllegalArgumentException(key);
+                }
             case LIST:
                 if (value.length() <= max) return channels(value, true);
                 break;

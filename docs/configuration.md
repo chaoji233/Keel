@@ -13,7 +13,7 @@ surrounding whitespace. An invalid boolean logs a warning and selects `false`.
 Malformed or out-of-range integers revert to the default for that key.
 
 **Java 8 builds** use the same default compression level and window as modern
-builds. On Forge 1.7.10 and 1.12.2, both peers need `tcp.enabled=true` for
+builds. On Forge 1.7.10 and 1.12.2, use Auto or TCP with a server running `tcp.enabled=true` for
 streaming Zstd over TCP. Missing registration markers or incompatible windows
 leave vanilla TCP active. On 1.7.10, the client ends a pending QUIC attempt
 before starting TCP when `connect.tcpDelayMillis` expires. If upgrading from
@@ -26,6 +26,10 @@ Run `/keel gui` on any supported version to edit your client settings. No operat
 If the server does not advertise this command, the client opens its own editor.
 In a local world the host edits the shared client and LAN file. Guests can only
 edit their own file, even when the host enables commands.
+
+In **Network**, click **Client protocol** to cycle through **Auto → TCP → QUIC**.
+Click **Apply** and reconnect. This choice belongs to the player. A LAN host
+can independently set the two server permissions in the same editor.
 
 On a dedicated server with the editor installed on both ends, operators with
 permission level 2 or higher also get a server tab. Server packet recording
@@ -62,11 +66,11 @@ restart the affected process before saving through the editor.
 
 | Goal | Settings |
 |---|---|
-| Use only TCP on a host without UDP | Set `quic.enabled=false` on the server and clients to skip QUIC attempts. Leave `tcp.enabled=true` on both sides. |
+| Use only TCP on a host without UDP | Set `network.protocol=tcp` on clients. On the server use `quic.enabled=false` and `tcp.enabled=true`. |
 | Put QUIC on a separate port | Set `quic.port=25566` on both sides and allow UDP 25566. Forward that port if needed. Players still join the usual Minecraft address and TCP port. |
 | Use Sable on NeoForge 1.21.1 | With Sable's UDP pipeline active on the game port, Keel skips QUIC probes and negotiates Keel TCP. To use both UDP transports, set a separate `quic.port` on both sides. |
 | Use Simple Voice Chat on a LAN world | Leave `quic.port=0`. On modern builds, when QUIC owns the LAN port, Keel keeps the existing voice socket open. Simple Voice Chat tells joining clients which UDP port to use. |
-| Use a proxy that parses Minecraft packets | Unless the proxy explicitly supports Keel, set `quic.enabled=false` and `tcp.enabled=false` to use vanilla TCP. |
+| Use a proxy that parses Minecraft packets | Unless the proxy explicitly supports Keel, set `network.protocol=vanilla` on the client. |
 | Keep caching in memory only | On the client set `chunkCache.persistent=false` and leave `payloadCache.channels=` empty. |
 | Reduce per-connection memory | Disable `chunkCache.retention` to lower the terrain dictionary limit, or `chunkCache.enabled` to turn it off. Set `quic.resumeGraceSeconds=0` and `tcp.resumeGraceSeconds=0` to disable recovery and its replay storage. |
 
@@ -100,15 +104,34 @@ server keep their existing length checks.
 
 | Key | Default | Effect |
 |---|---|---|
-| `quic.enabled` | `true` | Listen for QUIC on the server or attempt it on the client. |
+| `network.protocol` | `auto` | Client preference for the next connection. Choose `auto`, `tcp` or `quic`. |
+| `quic.enabled` | `true` | Allow incoming QUIC connections on the server. |
 | `quic.port` | `0` | Follow the TCP port number, or specify a UDP port from 1 to 65535. |
-| `tcp.enabled` | `true` | Negotiate Keel TCP during login. Disabling it leaves the vanilla TCP listener open. |
+| `tcp.enabled` | `true` | Allow Keel TCP on the server. Disabling it leaves the vanilla TCP listener open. |
 | `tcp.resumeGraceSeconds` | `15` | Local Keel TCP recovery deadline after detecting an interruption, 0–15 seconds. Requires both endpoints on Minecraft 1.17 or later. Zero disables the feature. |
 | `connect.tcpDelayMillis` | `250` | Client head start for QUIC, 0–30000 ms. Zero starts both together except on 1.7.10. An early QUIC failure starts TCP immediately. |
 | `connect.quicTimeoutMillis` | `1500` | Client deadline for QUIC plus Keel negotiation, 100–30000 ms. |
 | `network.congestion` | `bbr` | Outgoing controller for QUIC and Keel TCP. Select `bbr`, `cubic` or `newreno`. |
 | `quic.resumeGraceSeconds` | `15` | Local recovery deadline after a QUIC timeout or reset, 0–15 seconds. |
 | `quic.batchSmallWrites` | `true` | Server only, Netty 4.1 and later. Group small QUIC updates after the first chunk to reduce datagram overhead. Set to `false` to remove the extra wait. |
+
+**Auto** gives QUIC a head start. On Minecraft 1.17 and later, a session
+that started on QUIC can move to TCP during play if both peers negotiate
+[transport switching](architecture.md#automatic-transport-switching).
+This requires both listeners on the same server and nonzero TCP and QUIC
+recovery deadlines on both ends. Older versions and sessions that started
+on TCP keep their original transport. A failed probe does not start a new login.
+
+**TCP** skips UDP. **QUIC** waits for QUIC negotiation without an early
+TCP race. Neither manual choice switches during play. A failed negotiation
+can still use vanilla TCP at login. For a vanilla-only connection use
+`network.protocol=vanilla` in the file.
+
+Files without `network.protocol` inherit the previous client choice from
+`quic.enabled` and `tcp.enabled`. Both on selects Auto, a single enabled
+transport selects that transport, and both off preserves vanilla-only mode.
+Saving records the client preference separately. The two server flags
+then affect only incoming connections.
 
 **Congestion control.** Each endpoint chooses its own outgoing algorithm.
 For example, the server controls chunk downloads. The client controls uploads.

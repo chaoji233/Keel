@@ -32,7 +32,11 @@ class ConfigEditorTest {
         assertFalse(guest.tabs());
         assertFalse(guest.select(SERVER));
         assertFalse(guest.select(BOTH));
-        assertEquals(21, guest.matches().size());
+        assertEquals(20, guest.matches().size());
+        assertFalse(guest.matches().contains(QUIC));
+        assertFalse(guest.matches().contains(TCP));
+        assertEquals(java.util.Arrays.asList("auto", "tcp", "quic"), guest.choices(PROTOCOL));
+        assertFalse(server.open(4).values.containsKey(PROTOCOL));
         assertTrue(server.open(1).values.isEmpty());
         assertFalse(server.open(2).values.containsKey(TRACE));
         assertFalse(server.open(3).values.containsKey(TRACE_LIMIT));
@@ -48,9 +52,9 @@ class ConfigEditorTest {
         ConfigEditor editor = open(service("client"), false, null);
         assertEquals(3, CONGESTION.ordinal());
         assertEquals("bbr", editor.value(CONGESTION));
-        assertEquals(java.util.Arrays.asList(QUIC, TCP, CONGESTION), editor.matches().subList(0, 3));
+        assertEquals(java.util.Arrays.asList(PROTOCOL, CONGESTION), editor.matches().subList(0, 2));
         assertTrue(editor.detail(PORT).contains("game_port"));
-        editor.edit(QUIC, "false");
+        editor.edit(PROTOCOL, "tcp");
         assertTrue(editor.detail(PORT).contains("requires_quic"));
         assertFalse(editor.detail(TCP_GRACE).contains("requires_quic"));
         for (String query : new String[]{"BBR", "cubic", "NewReno", "quic.congestion", "network.congestion"}) {
@@ -61,8 +65,35 @@ class ConfigEditorTest {
         editor.edit(CONGESTION, "cubic");
         editor.reset();
         assertEquals("bbr", editor.value(CONGESTION));
-        assertEquals("false", editor.value(QUIC));
+        assertEquals("tcp", editor.value(PROTOCOL));
         assertTrue(editor.detail(WINDOW).contains("4 MiB"));
+    }
+
+    @Test void clientProtocolMigratesWithoutChangingTheLanListener() throws IOException {
+        Path file = directory.resolve("migrate.properties");
+        java.nio.file.Files.write(file, java.util.Arrays.asList("quic.enabled=false", "tcp.enabled=true"));
+        ConfigStore store = new ConfigStore(file);
+        ConfigService service = new ConfigService(store, () -> fail("No recording changes"));
+        ConfigEditor editor = open(service, false, null);
+        assertEquals("tcp", editor.value(PROTOCOL));
+        assertTrue(store.saved().clientTcpEnabled());
+        assertFalse(store.saved().clientQuicEnabled());
+        editor.edit(PROTOCOL, "quic");
+        editor.submit(unexpected -> fail("Local settings must stay local"));
+        KeelConfig saved = KeelConfig.load(file);
+        assertTrue(saved.clientQuicEnabled());
+        assertFalse(saved.clientTcpEnabled());
+        assertFalse(saved.automaticProtocol());
+        assertFalse(store.server().quicEnabled());
+        assertFalse(saved.quicEnabled());
+        assertTrue(saved.tcpEnabled());
+        assertThrows(SecurityException.class, () -> store.save(store.revision(), SERVER, true,
+                Collections.singletonMap(PROTOCOL, "auto")));
+        assertThrows(IllegalArgumentException.class, () -> PROTOCOL.validate("unknown"));
+        java.nio.file.Files.write(file, java.util.Arrays.asList("quic.enabled=false", "tcp.enabled=false"));
+        ConfigEditor vanilla = open(service("migrate.properties"), false, null);
+        assertEquals("vanilla", vanilla.value(PROTOCOL));
+        assertTrue(vanilla.choices(PROTOCOL).contains("vanilla"));
     }
 
     @Test void tcpRecoveryKeepsExistingWireIdsAndUsesTheListenerSnapshot() throws IOException {

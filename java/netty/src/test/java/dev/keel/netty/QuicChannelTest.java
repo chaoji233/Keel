@@ -557,7 +557,7 @@ class QuicChannelTest {
         }
     }
 
-    private static Cipher cipher(int mode) throws Exception {
+    static Cipher cipher(int mode) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/CFB8/NoPadding");
         byte[] key = new byte[16];
         cipher.init(mode, new SecretKeySpec(key, "AES"), new IvParameterSpec(key));

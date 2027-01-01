@@ -17,7 +17,7 @@ public final class LoginInitializer extends ChannelInitializer<Channel> {
 
     @Override protected void initChannel(Channel channel) {
         channel.pipeline().addLast(minecraft);
-        if (!TcpLogin.enabled(channel, LegacyNetwork.clientSettings())) return;
+        if (!LegacyNetwork.clientSettings().clientTcpEnabled()) return;
         channel.pipeline().addAfter("prepender", "keel_intention", new ChannelOutboundHandlerAdapter() {
             @Override public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
                 ctx.pipeline().remove(this);

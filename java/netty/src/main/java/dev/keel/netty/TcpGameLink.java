@@ -32,7 +32,7 @@ final class TcpGameLink extends ChannelDuplexHandler {
         this.tls = tls;
     }
 
-    static void accept(Channel ch, Map<ByteBuffer, TcpGameChannel> sessions, Runnable login) {
+    static void accept(Channel ch, Map<ByteBuffer, TcpGameChannel> sessions, TcpGameRoute.Listener routes, Runnable login) {
         ch.pipeline().addLast("keel_preface_timeout", new ReadTimeoutHandler(10));
         ch.pipeline().addLast(new ByteToMessageDecoder() {
             @Override protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) throws Exception {
@@ -44,12 +44,19 @@ final class TcpGameLink extends ChannelDuplexHandler {
                     return;
                 }
                 if (in.readableBytes() < 36) return;
-                if (in.readInt() != MAGIC) {
+                int magic = in.readInt();
+                if (magic != MAGIC && magic != TcpGameRoute.MAGIC) {
                     ctx.close();
                     return;
                 }
                 byte[] key = new byte[32];
                 in.readBytes(key);
+                if (magic == TcpGameRoute.MAGIC) {
+                    ctx.pipeline().remove("keel_preface_timeout");
+                    routes.accept(ch, ByteBuffer.wrap(key));
+                    ctx.pipeline().remove(this);
+                    return;
+                }
                 TcpGameChannel game = sessions.get(ByteBuffer.wrap(key));
                 if (game == null || !game.resumable() || game.parent() != ch.parent()) {
                     ctx.close();

@@ -24,7 +24,7 @@ abstract class ConnectionMixin {
     private static ChannelFuture keel$connect(Bootstrap tcp, InetAddress address, int port) {
         var config = KeelMod.clientConfig();
         //? if neofml && =1.21.1 {
-        /*if (config.quicEnabled() && dev.keel.mc.neoforge.SableCompat.reservesPort(config.quicPort(), port)) {
+        /*if (config.clientQuicEnabled() && dev.keel.mc.neoforge.SableCompat.reservesPort(config.quicPort(), port)) {
             return FallbackConnector.connectTcp(tcp, address, port, config);
         }
         *///?}

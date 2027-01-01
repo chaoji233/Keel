@@ -14,6 +14,7 @@ public final class TrafficMonitor {
     private TrafficWindow rx, tx, vanillaRx, vanillaTx, udpRx, udpTx;
     private TrafficWindow network, vanillaNetwork;
     private QuicStats path;
+    private long udpReceived, udpSent, datagrams;
     private long nextSample, nextPath, resumptions, restoredUntil;
     private boolean local, recovering;
 
@@ -44,6 +45,7 @@ public final class TrafficMonitor {
             session = new WeakReference<>(metrics);
             local = isLocal;
             path = null;
+            udpReceived = udpSent = datagrams = 0;
             rx = tx = vanillaRx = vanillaTx = udpRx = udpTx = null;
             network = vanillaNetwork = null;
             nextSample = nextPath = Long.MIN_VALUE;
@@ -52,7 +54,13 @@ public final class TrafficMonitor {
         }
         if (metrics != null && (now >= nextPath || now >= nextSample)) {
             nextPath = now + 250;
-            path = metrics.quicStats();
+            QuicStats physical = metrics.physicalQuicStats();
+            path = metrics.quic() == null ? null : physical;
+            if (physical != null) {
+                udpReceived = physical.udpBytesReceived();
+                udpSent = physical.udpBytesSent();
+                datagrams = physical.udpDatagrams();
+            }
             TcpStatus tcp = metrics.tcpStatus();
             recovering = path != null ? path.recovering() : tcp != null && tcp.recovering();
             long count = path != null ? path.resumptions() : tcp != null ? tcp.resumptions() : 0;
@@ -74,16 +82,18 @@ public final class TrafficMonitor {
         tx.sample(now, metrics.streamBytesSent());
         vanillaRx.sample(now, metrics.vanillaBytesReceived());
         vanillaTx.sample(now, metrics.vanillaBytesSent());
-        if (path != null) {
-            udpRx.sample(now, path.udpBytesReceived());
-            udpTx.sample(now, path.udpBytesSent());
-        }
         NetworkTraffic model = metrics.network();
         if (model == null) return;
-        if (metrics.quic() == null) {
+        QuicChannel.Route route = metrics.route();
+        if (route != null || path != null) {
+            // Preserve both physical totals when the active transport changes.
+            long tcpRx = route == null ? 0 : route.received();
+            long tcpTx = route == null ? 0 : route.sent();
+            udpRx.sample(now, udpReceived + tcpRx);
+            udpTx.sample(now, udpSent + tcpTx);
+            network.sample(now, model.quicBytes(udpReceived + udpSent, datagrams) + model.tcpBytes(tcpRx, tcpTx));
+        } else if (metrics.quic() == null) {
             network.sample(now, model.tcpBytes(rx.bytes(), tx.bytes()));
-        } else if (path != null) {
-            network.sample(now, model.quicBytes(udpRx.bytes() + udpTx.bytes(), path.udpDatagrams()));
         }
         vanillaNetwork.sample(now, metrics.optimized()
                 ? model.vanillaBytes(vanillaRx.bytes(), vanillaTx.bytes()) : network.bytes());

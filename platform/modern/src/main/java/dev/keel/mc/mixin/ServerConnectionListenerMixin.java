@@ -87,8 +87,9 @@ abstract class ServerConnectionListenerMixin implements TerrainSource {
         keel$metrics.attach(tcp);
         var config = KeelMod.config();
         var gameInitializer = tcp.config().childHandler();
-        TcpGameChannel.listen(tcp, config);
+        var routes = TcpGameChannel.listen(tcp, config);
         ChannelFuture bound = tcp.bind().syncUninterruptibly();
+        if (routes != null) bound.channel().closeFuture().addListener(done -> routes.close());
         InetSocketAddress local = (InetSocketAddress) bound.channel().localAddress();
         if (config.deltaHistoryEnabled()) new TerrainHistory().attach(bound.channel());
         //? if neofml && =1.21.1 {
@@ -100,7 +101,7 @@ abstract class ServerConnectionListenerMixin implements TerrainSource {
         int port = config.quicPort() == 0 ? local.getPort() : config.quicPort();
         QuicServer server = QuicListeners.open(config, local.getAddress(), local.getPort(),
                 QuicChannel.acceptor(tcp.config().childGroup(), new InetSocketAddress(local.getAddress(), port),
-                        gameInitializer, KeelMod::config, keel$metrics));
+                        gameInitializer, KeelMod::config, keel$metrics, routes));
         if (server != null) {
             synchronized (keel$quicServers) {
                 keel$quicServers.add(server);

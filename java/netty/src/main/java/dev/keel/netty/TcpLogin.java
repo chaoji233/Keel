@@ -36,7 +36,8 @@ public final class TcpLogin extends SimpleChannelInboundHandler<ByteBuf> {
 
     /** Arm only after a login hello, never during a status ping or play. */
     public static void listen(Channel channel, KeelConfig config) {
-        if (enabled(channel, config) && channel.pipeline().get(NAME) == null && compatible(channel)) {
+        if (config.clientTcpEnabled() && NativeLibrary.isAvailable() && !(channel instanceof QuicChannel)
+                && channel.pipeline().get(NAME) == null && compatible(channel)) {
             channel.pipeline().addAfter("splitter", NAME, new TcpLogin(config, null));
         }
     }

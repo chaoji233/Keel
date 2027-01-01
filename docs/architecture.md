@@ -553,12 +553,44 @@ Other bindings and integrated servers keep their normal multicast behavior.
 
 **Client.** The client sends its Keel hello immediately. The combined QUIC and
 Keel handshake has a deadline of `connect.quicTimeoutMillis` (default 1500 ms).
-On Netty 4.1 and later, the client starts TCP with a temporary handler after
+In Auto mode on Netty 4.1 and later, the client starts TCP with a temporary handler after
 `connect.tcpDelayMillis` (default 250 ms) or immediately on QUIC failure. Both candidates use
 one event loop. TCP can claim the game initializer at channel activation and
 QUIC can claim it after validating the Keel reply. The winner closes the
 other channel before Minecraft starts. Cancellation closes both candidates.
 A TCP failure leaves a pending QUIC attempt alive until its own deadline.
+
+### Automatic transport switching
+
+On modern builds, `network.protocol=auto` can negotiate [bit 20](protocol.md#transport-switching)
+when both recovery windows are enabled and the server accepts Keel TCP.
+`QuicChannel` continues to own the game pipeline, ciphers, codec and event loop.
+`TcpGameRoute` retains up to 2 MiB of additional outgoing stream history
+per endpoint for cross-transport replay. The normal QUIC stream has no
+additional per-packet fields. Each peer sends one certificate fingerprint
+at setup. No standby TCP connection is maintained while QUIC is healthy.
+
+The client samples QUIC statistics once a second. Five consecutive samples
+with high RTT, growing delay during a sustained download, a large send queue
+or substantial recent loss can trigger a TCP test. Connection recovery or
+five intervals of outbound activity with no incoming UDP bytes also trigger
+a test. The client tries the original TCP address even if UDP uses a different
+port. Unsuccessful quality probes are normally spaced at least 30 seconds
+apart. During a blackout this interval drops to two seconds.
+
+After mutual TLS, the client times three exchanges. For a sustained slow
+download it requests 4 KiB in each reply. Outside an outage, all replies must
+beat the observed QUIC RTT. The median must improve by at least 30% and
+15 ms, or the download test must indicate over 1.5 times the recent delivery
+rate. These are heuristics. They cannot identify ISP policies or predict
+future performance. A failed quality check leaves the original path active.
+
+On TCP the existing QUIC path can still exchange keepalives or recover.
+After at least 120 seconds on TCP and ten healthy samples, a round trip
+on that path must confirm recovery before moving game traffic back.
+A download-related switch also checks a 4 KiB reply. If the original QUIC
+session expires, TCP continues for the rest of the login. A fresh TCP login
+does not initiate a QUIC upgrade. Both modes respect the game's own deadlines.
 
 ## Short outages and route changes
 

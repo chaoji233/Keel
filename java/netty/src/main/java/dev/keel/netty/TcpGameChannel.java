@@ -74,21 +74,23 @@ public final class TcpGameChannel extends AbstractChannel implements TcpStatus {
         config.setAllocator(socket.alloc());
     }
 
-    static boolean enabled(KeelConfig settings) {
-        return settings.tcpEnabled() && settings.tcpResumeGraceSeconds() > 0 && NativeLibrary.isAvailable();
+    static boolean clientEnabled(KeelConfig settings) {
+        return settings.clientTcpEnabled() && settings.tcpResumeGraceSeconds() > 0 && NativeLibrary.isAvailable();
     }
 
     /** Save the original initializer separately for the QUIC listener. */
-    public static void listen(ServerBootstrap server, KeelConfig settings) {
-        if (!enabled(settings)) return;
+    public static QuicChannel.Routes listen(ServerBootstrap server, KeelConfig settings) {
+        if (!settings.tcpEnabled() || settings.tcpResumeGraceSeconds() == 0 || !NativeLibrary.isAvailable()) return null;
         ChannelHandler initializer = server.config().childHandler();
         Map<ByteBuffer, TcpGameChannel> sessions = new ConcurrentHashMap<>();
+        TcpGameRoute.Listener routes = new TcpGameRoute.Listener(settings);
         server.childHandler(new ChannelInitializer<Channel>() {
             @Override protected void initChannel(Channel ch) {
-                TcpGameLink.accept(ch, sessions, () -> new TcpGameChannel(ch, null, sessions,
+                TcpGameLink.accept(ch, sessions, routes, () -> new TcpGameChannel(ch, null, sessions,
                         settings.tcpResumeGraceSeconds()).start(initializer));
             }
         });
+        return settings.resumeGraceSeconds() == 0 ? null : routes;
     }
 
     static TcpGameChannel client(Channel socket, Bootstrap bootstrap, int grace) {

@@ -352,16 +352,26 @@ public final class ConnectionMetrics {
     }
 
     public String transport() {
-        return channel instanceof QuicChannel ? "QUIC" : optimized() ? "Keel TCP" : "Vanilla TCP";
+        return quic() != null ? "QUIC" : optimized() ? "Keel TCP" : "Vanilla TCP";
     }
 
     /** The QUIC channel, or {@code null} for TCP connections. */
     public QuicChannel quic() {
-        return channel instanceof QuicChannel ? (QuicChannel) channel : null;
+        if (!(channel instanceof QuicChannel)) return null;
+        QuicChannel game = (QuicChannel) channel;
+        return game.usingTcp() ? null : game;
+    }
+
+    QuicChannel.Route route() {
+        return channel instanceof QuicChannel ? ((QuicChannel) channel).route() : null;
+    }
+
+    QuicStats physicalQuicStats() {
+        return channel instanceof QuicChannel ? ((QuicChannel) channel).pathStats() : null;
     }
 
     TcpStatus tcpStatus() {
-        return channel instanceof TcpStatus ? (TcpStatus) channel : null;
+        return channel instanceof TcpStatus ? (TcpStatus) channel : route();
     }
 
     /** QUIC transport statistics, or {@code null} for TCP or a closed connection. */
@@ -403,13 +413,13 @@ public final class ConnectionMetrics {
     /** Bytes sent on the reliable stream, including framing and the Keel hello. */
     public long streamBytesSent() {
         if (channel instanceof TcpStatus) return ((TcpStatus) channel).sent();
-        return quic() == null ? streamBytesSent : quic().wireBytesSent();
+        return channel instanceof QuicChannel ? ((QuicChannel) channel).wireBytesSent() : streamBytesSent;
     }
 
     /** Bytes received on the reliable stream, including framing and the Keel hello. */
     public long streamBytesReceived() {
         if (channel instanceof TcpStatus) return ((TcpStatus) channel).received();
-        return quic() == null ? streamBytesReceived : quic().wireBytesReceived();
+        return channel instanceof QuicChannel ? ((QuicChannel) channel).wireBytesReceived() : streamBytesReceived;
     }
 
     /** A snapshot of the per-type counters, in no particular order. */

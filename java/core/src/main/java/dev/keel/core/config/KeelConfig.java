@@ -93,6 +93,11 @@ public final class KeelConfig {
 
     // Only persist the migration on a normal save. An explicit shared choice takes precedence.
     static void migrate(Properties properties) {
+        if (!properties.containsKey(ConfigOption.PROTOCOL.key)) {
+            boolean udp = Boolean.parseBoolean(ConfigOption.QUIC.read(properties.getProperty(ConfigOption.QUIC.key)));
+            boolean tcp = Boolean.parseBoolean(ConfigOption.TCP.read(properties.getProperty(ConfigOption.TCP.key)));
+            properties.setProperty(ConfigOption.PROTOCOL.key, udp ? (tcp ? "auto" : "quic") : (tcp ? "tcp" : "vanilla"));
+        }
         Object old = properties.remove("quic.congestion");
         if (old != null) properties.putIfAbsent(ConfigOption.CONGESTION.key, old);
     }
@@ -124,7 +129,11 @@ public final class KeelConfig {
         return new KeelConfig(properties);
     }
 
-    /** Whether to listen for and attempt QUIC connections. */
+    public boolean automaticProtocol() { return "auto".equals(value(ConfigOption.PROTOCOL)); }
+    public boolean clientQuicEnabled() { return automaticProtocol() || "quic".equals(value(ConfigOption.PROTOCOL)); }
+    public boolean clientTcpEnabled() { return automaticProtocol() || "tcp".equals(value(ConfigOption.PROTOCOL)); }
+
+    /** Whether the server listens for QUIC connections. */
     public boolean quicEnabled() {
         return quicEnabled;
     }

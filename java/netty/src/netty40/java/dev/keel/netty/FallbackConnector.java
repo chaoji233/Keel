@@ -32,7 +32,7 @@ public final class FallbackConnector extends DefaultChannelPromise {
 
     public static ChannelFuture connect(Bootstrap tcp, InetAddress host, int port, KeelConfig settings,
                                         ChannelHandler handler) {
-        if (!settings.quicEnabled() || !NativeLibrary.isAvailable()) return tcp.connect(host, port);
+        if (!settings.clientQuicEnabled() || !NativeLibrary.isAvailable()) return tcp.connect(host, port);
         EventLoop loop = tcp.group().next();
         int udpPort = settings.quicPort() == 0 ? port : settings.quicPort();
         QuicChannel quic = QuicChannel.client(loop, new InetSocketAddress(host, udpPort), handler);
@@ -42,7 +42,7 @@ public final class FallbackConnector extends DefaultChannelPromise {
             result.addListener(done -> { if (done.isCancelled()) quic.close(); });
             java.util.concurrent.ScheduledFuture<?> deadline = loop.schedule(() -> {
                 if (!attempt.isDone()) quic.close();
-            }, settings.tcpDelayMillis(), TimeUnit.MILLISECONDS);
+            }, settings.automaticProtocol() ? settings.tcpDelayMillis() : settings.quicTimeoutMillis(), TimeUnit.MILLISECONDS);
             attempt.addListener(done -> {
                 deadline.cancel(false);
                 if (done.isSuccess()) {

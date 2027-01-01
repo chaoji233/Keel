@@ -22,7 +22,7 @@ public final class ConfigEditor {
 
     // Display order is independent of the stable config_v1 wire IDs.
     private static final List<ConfigOption> NETWORK_ORDER = Arrays.asList(
-            ConfigOption.QUIC, ConfigOption.TCP, ConfigOption.CONGESTION, ConfigOption.PORT,
+            ConfigOption.PROTOCOL, ConfigOption.QUIC, ConfigOption.TCP, ConfigOption.CONGESTION, ConfigOption.PORT,
             ConfigOption.GRACE, ConfigOption.TCP_GRACE, ConfigOption.DELAY, ConfigOption.TIMEOUT, ConfigOption.BATCH);
 
     private final ConfigService local;
@@ -118,6 +118,9 @@ public final class ConfigEditor {
             if (key == ConfigOption.CONGESTION) {
                 keywords += " quic.congestion tcp " + String.join(" ", choices(key));
             }
+            if (key == ConfigOption.PROTOCOL) {
+                keywords += " quic.enabled tcp.enabled auto " + text("protocol.auto");
+            }
             if (keywords.toLowerCase(Locale.ROOT).contains(needle)) matches.add(key);
         }
         matches.sort(Comparator.comparing((ConfigOption key) -> key.group)
@@ -210,13 +213,16 @@ public final class ConfigEditor {
         String timing = timing(key);
         if (key == ConfigOption.CONGESTION) return "QUIC + TCP · " + timing;
         if (pending(key) || invalid(key)) return timing;
+        String protocol = value(ConfigOption.PROTOCOL);
         // Keep dependent values editable so users can prepare changes before enabling a transport.
         switch (key) {
             case PORT: case GRACE: case BATCH: case DELAY: case TIMEOUT:
-                if ("false".equals(value(ConfigOption.QUIC))) return text("requires_quic");
+                if (scope == Side.CLIENT ? "tcp".equals(protocol) || "vanilla".equals(protocol)
+                        : "false".equals(value(ConfigOption.QUIC))) return text("requires_quic");
                 break;
             case TCP_GRACE:
-                if ("false".equals(value(ConfigOption.TCP))) return text("requires_tcp");
+                if (scope == Side.CLIENT ? "quic".equals(protocol) || "vanilla".equals(protocol)
+                        : "false".equals(value(ConfigOption.TCP))) return text("requires_tcp");
                 break;
             default: break;
         }
@@ -249,6 +255,8 @@ public final class ConfigEditor {
         switch (option.kind) {
             case FLAG: return Arrays.asList("true", "false");
             case CONTROLLER: return Arrays.asList("bbr", "cubic", "newreno");
+            case PROTOCOL: return "vanilla".equals(original.values.get(option))
+                    ? Arrays.asList("auto", "tcp", "quic", "vanilla") : Arrays.asList("auto", "tcp", "quic");
             default: return Collections.emptyList();
         }
     }
@@ -257,6 +265,7 @@ public final class ConfigEditor {
         switch (option.kind) {
             case FLAG: return text(Boolean.parseBoolean(value) ? "on" : "off");
             case CONTROLLER: return text("controller." + id(CongestionControl.fromName(value)));
+            case PROTOCOL: return text("protocol." + value);
             case LIST: return value.isEmpty() ? text("empty") : value.length() > 80 ? value.substring(0, 77) + "..." : value;
             default: return value;
         }

@@ -161,7 +161,8 @@ library. A missing native library leaves vanilla TCP available.
 | Counted by the LAN host or a Keel server | Yes | Yes | Yes | Yes |
 
 Both peers negotiate compact uploads (bit 12), compact downloads (bit 17),
-large packet fragments (bit 18) and TCP recovery (bit 19) independently. Older peers can use the
+large packet fragments (bit 18), TCP recovery (bit 19) and [automatic transport switching](architecture.md#automatic-transport-switching)
+(bit 20, Minecraft 1.17 and later) independently. Older peers can use the
 features they share. Small-write batching is a server scheduling setting.
 It requires no new wire format and adds no wait to uploads.
 
@@ -173,7 +174,7 @@ Protocol 5 ends the QUIC attempt before starting TCP. Other supported clients
 can race the two connections after a default 250 ms head start for QUIC.
 
 - **Forge TCP on 5 and 340** uses [Forge registration](protocol.md#forge-tcp-terrain)
-  followed by Keel stream hellos. Both peers need `tcp.enabled=true`.
+  followed by Keel stream hellos. Choose Auto or TCP with `tcp.enabled=true` on the server.
   Missing markers or incompatible windows keep vanilla TCP active.
 - **Keel TCP from 1.16.5** uses a [login query](protocol.md#tcp-login-upgrade) before
   vanilla packet compression starts. A missing or declined query leaves vanilla
