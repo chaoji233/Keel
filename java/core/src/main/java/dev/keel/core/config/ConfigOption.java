@@ -18,7 +18,7 @@ public enum ConfigOption {
     TCP(NETWORK, SERVER, RESTART, "tcp.enabled", true),
     CONGESTION(NETWORK, BOTH, RESTART, "network.congestion", Kind.CONTROLLER, "bbr", 0, 7),
     GRACE(NETWORK, BOTH, RESTART, "quic.resumeGraceSeconds", 15, 0, 15),
-    BATCH(NETWORK, SERVER, CONNECT, "quic.batchSmallWrites", true),
+    BATCH(NETWORK, SERVER, CONNECT, "network.batchSmallWrites", true),
     DELAY(NETWORK, CLIENT, CONNECT, "connect.tcpDelayMillis", 250, 0, 30000),
     TIMEOUT(NETWORK, CLIENT, CONNECT, "connect.quicTimeoutMillis", 1500, 100, 30000),
 

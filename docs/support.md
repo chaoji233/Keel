@@ -148,7 +148,7 @@ library. A missing native library leaves vanilla TCP available.
 | Compression | Streaming Zstd | Streaming Zstd | Streaming Zstd | Minecraft defaults |
 | [Compact uploads and downloads](protocol.md#compact-uplink) | Yes | Yes | Yes | No |
 | [Large clientbound packet fragments](protocol.md#clientbound-packet-fragments) | Yes | Yes | Yes | No |
-| [Small server write batching](configuration.md#connection-settings) | Netty 4.1 and later | No | No | No |
+| [Small server write batching](configuration.md#connection-settings) | Netty 4.1 and later | No | Yes | No |
 | [Short-outage recovery](architecture.md#session-recovery) | Up to 15 s after loss detection by default | No | Minecraft 1.17 and later, up to 15 s by default | No |
 | Terrain reuse, saved snapshots and regional offers | Yes | Yes | Yes | No |
 | Entity updates and repeated mod channel headers | Yes | Yes | Yes | No |

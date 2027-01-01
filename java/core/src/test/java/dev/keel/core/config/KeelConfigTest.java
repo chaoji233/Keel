@@ -106,8 +106,10 @@ class KeelConfigTest {
     void serverSmallWriteBatchingCanBeDisabled(@TempDir Path directory) throws Exception {
         Path file = directory.resolve("keel.properties");
         assertTrue(KeelConfig.load(file).batchSmallWrites());
-        assertTrue(Files.readAllLines(file).contains("quic.batchSmallWrites=true"));
+        assertTrue(Files.readAllLines(file).contains("network.batchSmallWrites=true"));
         Files.write(file, java.util.Collections.singletonList("quic.batchSmallWrites=false"));
+        assertFalse(KeelConfig.load(file).batchSmallWrites());
+        Files.write(file, java.util.Arrays.asList("quic.batchSmallWrites=true", "network.batchSmallWrites=false"));
         assertFalse(KeelConfig.load(file).batchSmallWrites());
     }
 

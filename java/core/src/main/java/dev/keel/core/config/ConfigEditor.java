@@ -115,6 +115,7 @@ public final class ConfigEditor {
                 continue;
             }
             String keywords = text(key.key) + " " + key.key + " " + text(name);
+            if (key == ConfigOption.BATCH) keywords += " quic.batchSmallWrites tcp";
             if (key == ConfigOption.CONGESTION) {
                 keywords += " quic.congestion tcp " + String.join(" ", choices(key));
             }
@@ -211,12 +212,12 @@ public final class ConfigEditor {
 
     public String detail(ConfigOption key) {
         String timing = timing(key);
-        if (key == ConfigOption.CONGESTION) return "QUIC + TCP · " + timing;
+        if (key == ConfigOption.CONGESTION || key == ConfigOption.BATCH) return "QUIC + TCP · " + timing;
         if (pending(key) || invalid(key)) return timing;
         String protocol = value(ConfigOption.PROTOCOL);
         // Keep dependent values editable so users can prepare changes before enabling a transport.
         switch (key) {
-            case PORT: case GRACE: case BATCH: case DELAY: case TIMEOUT:
+            case PORT: case GRACE: case DELAY: case TIMEOUT:
                 if (scope == Side.CLIENT ? "tcp".equals(protocol) || "vanilla".equals(protocol)
                         : "false".equals(value(ConfigOption.QUIC))) return text("requires_quic");
                 break;

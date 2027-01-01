@@ -19,6 +19,7 @@ Historical comparisons include the retired Forge 1.12.1 build. See the
 | What does a server gain and what does it cost? | [8, 16 and 32 players](multiplayer.md#transport-comparison) | Vanilla, Keel QUIC and Keel TCP traffic, load time, CPU, MSPT and memory |
 | How does Keel handle busy ticks? | [32-player scheduler tests](multiplayer.md#concurrent-quic-joins) | QUIC startup with and without simulated tick pressure |
 | How responsive is Keel TCP during loading? | [Player actions](#loading-during-player-actions) | Load time and action latency |
+| When does TCP batching help? | [Small server writes](tcp-batching.md) | Socket flushes, stream bytes and delivery latency |
 | How much data does a modpack send? | [All the Mods 10](#all-the-mods-10) | Vanilla and Keel at an industrial base and in a new world |
 | How much do streaming and sparse updates save? | [Forge TCP and update replays](updates.md) | Identical inputs with and without each transform |
 | How much do small uploads cost? | [Compact uplink](uplink.md) | Original and compact Keel framing on identical packets |

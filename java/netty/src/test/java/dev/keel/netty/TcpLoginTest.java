@@ -1,5 +1,6 @@
 package dev.keel.netty;
 
+import dev.keel.core.config.ConfigOption;
 import dev.keel.core.config.KeelConfig;
 import dev.keel.core.nativeio.NativeLibrary;
 import dev.keel.core.nativeio.NativeSession;
@@ -8,6 +9,7 @@ import dev.keel.netty.play.PlayCompression;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.CorruptedFrameException;
@@ -313,6 +315,107 @@ class TcpLoginTest {
         metrics.packetReceived("player_action", Unpooled.EMPTY_BUFFER, 0, 0);
         assertTrue(metrics.interacting(3000));
         assertFalse(metrics.interacting(0));
+    }
+
+    private BurstTimer startBurst() {
+        TcpLogin.listen(client, KeelConfig.DEFAULTS);
+        assertFalse(client.writeInbound(wireAfterQuery()));
+        assertFalse(server.writeInbound(wire(client)));
+        assertFalse(client.writeInbound(wire(server)));
+        assertNull(client.pipeline().get(TcpStream.Encoder.class).timer);
+        BurstTimer timer = server.pipeline().get(TcpStream.Encoder.class).timer;
+        // Drive the four clock probes explicitly, independent of host timer resolution.
+        timer.clock = () -> 1L;
+        ConnectionMetrics.of(server).packetSent("level_chunk_with_light", Unpooled.EMPTY_BUFFER, 0, 0);
+        assertTrue(update(1).isSuccess());
+        for (int i = 0; i < 4; i++) {
+            timer.cancel();
+            timer.run();
+        }
+        assertTrue(update(2).isSuccess());
+        assertFalse(update(3).isDone());
+        return timer;
+    }
+
+    private ChannelFuture update(int value) {
+        // Separate application flushes, bypassing the same-turn consolidator.
+        return server.pipeline().context("keel_flush").writeAndFlush(Unpooled.buffer(2).writeByte(1).writeByte(value));
+    }
+
+    @Test void timerCombinesOnlyFlushedWritesAndPreservesEncryptedPacketOrder() throws Exception {
+        encrypt(client);
+        encrypt(server);
+        BurstTimer timer = startBurst();
+        ChannelFuture combined = update(4);
+        assertFalse(combined.isDone());
+        ChannelHandlerContext head = server.pipeline().context("keel_flush");
+        ChannelFuture later = head.write(Unpooled.buffer(2).writeByte(1).writeByte(5));
+        long batches = ConnectionMetrics.of(server).encodeBatches();
+        timer.drainNow();
+        assertTrue(combined.isSuccess());
+        assertEquals(batches + 1, ConnectionMetrics.of(server).encodeBatches());
+        assertFalse(later.isDone());
+        assertTrue(client.writeInbound(wire(server)));
+        for (int i = 1; i <= 4; i++) assertPacket(client, new byte[]{(byte) i});
+        assertNull(client.readInbound());
+        head.flush();
+        timer.drainNow();
+        assertTrue(later.isSuccess());
+        assertTrue(client.writeInbound(wire(server)));
+        assertPacket(client, new byte[]{5});
+    }
+
+    @Test void healthAndPlayerActionsBypassTheTcpWait() {
+        startBurst();
+        ConnectionMetrics metrics = ConnectionMetrics.of(server);
+        metrics.packetSent("set_health", Unpooled.EMPTY_BUFFER, 0, 0);
+        assertTrue(update(4).isSuccess());
+        assertFalse(update(5).isDone());
+        metrics.packetReceived("attack", Unpooled.EMPTY_BUFFER, 0, 0);
+        assertTrue(update(6).isSuccess());
+        assertTrue(update(7).isSuccess());
+        assertTrue(client.writeInbound(wire(server)));
+        for (int i = 1; i <= 7; i++) assertPacket(client, new byte[]{(byte) i});
+    }
+
+    @Test void crossingTheEncodingThresholdDoesNotFlushTheLargeWriteEarly() {
+        startBurst();
+        ChannelHandlerContext head = server.pipeline().context("keel_flush");
+        ChannelFuture later = head.write(Unpooled.directBuffer().writeZero(256 << 10));
+        assertFalse(later.isDone());
+        assertTrue(client.writeInbound(wire(server)));
+        for (int i = 1; i <= 3; i++) assertPacket(client, new byte[]{(byte) i});
+        assertNull(client.readInbound());
+        head.flush();
+        assertTrue(later.isSuccess());
+    }
+
+    @Test void closeDrainsThePendingPrefixAndFailsOnlyUnflushedWrites() {
+        startBurst();
+        ChannelFuture pending = update(4);
+        ByteBuf data = Unpooled.directBuffer().writeInt(5);
+        ChannelFuture later = server.pipeline().context("keel_flush").write(data);
+        server.close().syncUninterruptibly();
+        assertTrue(pending.isSuccess());
+        assertInstanceOf(java.nio.channels.ClosedChannelException.class, later.cause());
+        assertEquals(0, data.refCnt());
+    }
+
+    @Test void removalCancelsTheTimerAndFailsTheHeldPrefix() {
+        BurstTimer timer = startBurst();
+        ChannelFuture pending = update(4);
+        server.pipeline().remove("keel_encode");
+        timer.drainNow();
+        assertInstanceOf(java.nio.channels.ClosedChannelException.class, pending.cause());
+        assertTrue(server.isOpen());
+    }
+
+    @Test void serverCanDisableTcpBatching() {
+        TcpLogin.listen(client, KeelConfig.DEFAULTS);
+        TcpLogin.query(server, KeelConfig.DEFAULTS.with(Collections.singletonMap(ConfigOption.BATCH, "false")));
+        assertFalse(client.writeInbound(wire(server)));
+        assertFalse(server.writeInbound(wire(client)));
+        assertNull(server.pipeline().get(TcpStream.Encoder.class).timer);
     }
 
     @Test void removingEncoderFailsQueuedWritesAndReleasesDirectBuffers() {

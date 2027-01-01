@@ -406,7 +406,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
             KeelLog.warn(reason + " for " + remote);
             throw new IOException(reason);
         }
-        if (!writePaused && !usingTcp() && burst != null && out.current() != null && burst.defer(out)) return;
+        if (!writePaused && burst != null && out.current() != null && burst.defer(out)) return;
         while (!writePaused && out.current() != null) {
             ByteBuf first = (ByteBuf) out.current();
             if (!first.isReadable()) {
@@ -437,84 +437,23 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         }
     }
 
-    // Packet identity is still available here, before compression and framing.
-    void outboundPacket(String type, ByteBuf buf, int index, int length) {
-        if (burst != null) burst.priority.observe(type, buf, index, length);
-    }
+    BurstPriority burstPriority() { return burst == null ? null : burst.timer.priority; }
 
-    /** A single deadline per burst. The outbound buffer owns all messages and promises. */
-    private final class Burst extends ChannelOutboundHandlerAdapter implements Runnable {
-        private final BurstWindow window = new BurstWindow();
-        private final BurstPriority priority = new BurstPriority();
-        private ScheduledFuture<?> wakeup;
-        private boolean closing, draining, probing;
-        private long probeStart;
+    private final class Burst extends ChannelOutboundHandlerAdapter {
+        final BurstTimer timer = new BurstTimer(QuicChannel.this, this::drain);
 
         boolean defer(ChannelOutboundBuffer out) {
-            if (closing || draining) return false;
-            boolean immediate = priority.take();
-            if (probing) return false;
-            ConnectionMetrics metrics = ConnectionMetrics.of(QuicChannel.this);
-            boolean eligible = metrics != null && metrics.firstChunkMillis() >= 0
-                    && !metrics.interacting(250) && isWritable()
-                    && ((ByteBuf) out.current()).readableBytes() <= 512
-                    && !NettyTransport.overLimit(out, 4096);
-            long now = System.nanoTime();
-            if (!window.calibrated()) {
-                if (eligible && window.mayProbe(now)) {
-                    probing = true;
-                    probeStart = now;
-                    wakeup = loop.schedule(this, BurstWindow.WAIT_NANOS, TimeUnit.NANOSECONDS);
-                }
-                return false;
-            }
-            if (window.defer(now, out.size(), eligible, immediate)) {
-                if (wakeup == null) {
-                    wakeup = loop.schedule(this, BurstWindow.WAIT_NANOS, TimeUnit.NANOSECONDS);
-                }
-                return true;
-            }
-            cancel();
-            return false;
+            return timer.defer(out.size(), ((ByteBuf) out.current()).readableBytes() <= 512
+                    && !NettyTransport.overLimit(out, 4096));
         }
 
-        private void cancel() {
-            if (wakeup != null) {
-                wakeup.cancel(false);
-                wakeup = null;
-            }
+        private void drain() {
+            // flush0 never promotes later, unflushed writes.
+            if (open && !writePaused) ((QuicUnsafe) unsafe()).flushPending();
         }
 
-        @Override public void run() {
-            wakeup = null;
-            if (probing) {
-                long now = System.nanoTime();
-                window.probeFinished(probeStart, now);
-                probing = open && !closing && !window.calibrated() && window.mayProbe(now);
-                if (probing) {
-                    probeStart = now;
-                    wakeup = loop.schedule(this, BurstWindow.WAIT_NANOS, TimeUnit.NANOSECONDS);
-                }
-                return;
-            }
-            window.expire(System.nanoTime());
-            if (!open || writePaused) return;
-            // flush0 never promotes later, unflushed writes. A timer is not
-            // another arrival and must not start a second wait.
-            draining = true;
-            try {
-                ((QuicUnsafe) unsafe()).flushPending();
-            } finally {
-                draining = false;
-            }
-        }
-
-        @Override public void close(ChannelHandlerContext ctx, ChannelPromise promise) throws Exception {
-            closing = true;
-            if (wakeup != null) {
-                cancel();
-                if (!probing && open && !writePaused) ((QuicUnsafe) unsafe()).flushPending();
-            }
+        @Override public void close(ChannelHandlerContext ctx, ChannelPromise promise) {
+            timer.close();
             ctx.close(promise);
         }
     }
@@ -635,7 +574,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         open = false;
         active = false;
         if (route != null) route.close();
-        if (burst != null) burst.cancel();
+        if (burst != null) burst.timer.cancel();
         if (!ready.isDone()) {
             ready.tryFailure(new ClosedChannelException());
         }

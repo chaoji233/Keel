@@ -254,7 +254,8 @@ Frame := length:VarInt | kind:u8 | body[length - 1]
 
 - A batch contains length-prefixed Minecraft stream bytes. Netty 4.1 and later
   can consolidate up to 32 flush requests in one event-loop turn or inbound
-  read. QUIC servers can also [group small updates](architecture.md#quic-data-path)
+  read. QUIC and Keel TCP servers (TCP from 1.16.5) can also
+  [group small updates](architecture.md#quic-data-path)
   across turns. Netty 4.0 drains one buffer at a time. A flush may produce
   several batches.
 - Batches of at most 16 bytes use RAW. They bypass both zstd contexts, leaving

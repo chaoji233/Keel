@@ -150,7 +150,7 @@ public final class TcpLogin extends SimpleChannelInboundHandler<ByteBuf> {
                 throw error;
             }
             send(channel, hello.writerIndex(prefix + size));
-            TcpStream.install(channel, session, server, CongestionControl.fromName(config.congestion()));
+            TcpStream.install(channel, session, server, CongestionControl.fromName(config.congestion()), server && config.batchSmallWrites());
             if (server) waiting.complete(null);
         } catch (Exception error) {
             channel.close();

@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit;
 /** Event-loop state for grouping closely spaced server updates after login. */
 final class BurstWindow {
     static final long WAIT_NANOS = TimeUnit.MICROSECONDS.toNanos(1450);
+    static final long TCP_WAIT_NANOS = TimeUnit.MICROSECONDS.toNanos(750);
     private static final long GAP = TimeUnit.MICROSECONDS.toNanos(1800);
     private static final long MAX_INTERVAL = TimeUnit.MILLISECONDS.toNanos(250);
     static final long LATE = TimeUnit.MILLISECONDS.toNanos(4);
@@ -42,7 +43,7 @@ final class BurstWindow {
     // Learn the length of recurring bursts without relying on a particular
     // tick rate. Count new buffers only: a flush may include the entire
     // pending prefix, or repeat it without adding any new data.
-    private boolean ready(long now, int added) {
+    private boolean ready(long now, int added, long waitNanos) {
         long gap = now - previous;
         if (gap >= MAX_INTERVAL) resetPattern();
         if (recent && gap >= GAP) {
@@ -69,20 +70,24 @@ final class BurstWindow {
         if (target == 0 || writes < target) return false;
         // A faster burst may fit in fewer batches. Let it keep gathering.
         target = 0;
-        return pending != 0 && now - started >= WAIT_NANOS / 2;
+        return pending != 0 && now - started >= waitNanos / 2;
     }
 
     boolean defer(long now, int count, boolean eligible, boolean immediate) {
+        return defer(now, count, eligible, immediate, WAIT_NANOS);
+    }
+
+    boolean defer(long now, int count, boolean eligible, boolean immediate, long waitNanos) {
         boolean small = eligible && count < 16;
         boolean adjacent = recent && now - previous < GAP;
         // A priority update drains its prefix but is still part of the burst.
-        boolean end = small && ready(now, count - pending);
+        boolean end = small && ready(now, count - pending, waitNanos);
         if (!small) resetPattern();
         previous = now;
         recent = small;
         if (pending != 0) {
             pending = count;
-            if (small && !immediate && !end && now - started < WAIT_NANOS) return true;
+            if (small && !immediate && !end && now - started < waitNanos) return true;
             expire(now);
             return false;
         }

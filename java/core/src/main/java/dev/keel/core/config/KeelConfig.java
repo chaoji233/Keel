@@ -100,6 +100,8 @@ public final class KeelConfig {
         }
         Object old = properties.remove("quic.congestion");
         if (old != null) properties.putIfAbsent(ConfigOption.CONGESTION.key, old);
+        Object batch = properties.remove("quic.batchSmallWrites");
+        if (batch != null) properties.putIfAbsent(ConfigOption.BATCH.key, batch);
     }
 
     /** Raw preference, including options currently disabled by a parent switch. */

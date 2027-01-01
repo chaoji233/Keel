@@ -107,6 +107,16 @@ class BurstWindowTest {
         assertFalse(w.defer(2_000_200, 2, false, false));
     }
 
+    @Test void tcpUsesAShorterDeadlineFromTheFirstHeldFlush() {
+        BurstWindow w = new BurstWindow();
+        long wait = BurstWindow.TCP_WAIT_NANOS;
+        assertTrue(wait < BurstWindow.WAIT_NANOS);
+        assertFalse(w.defer(0, 1, true, false, wait));
+        assertTrue(w.defer(100, 1, true, false, wait));
+        assertTrue(w.defer(100 + wait - 1, 2, true, false, wait));
+        assertFalse(w.defer(100 + wait, 3, true, false, wait));
+    }
+
     @Test void lateTimersAndRepeatedMissesDisableWaitingTemporarily() {
         BurstWindow w = new BurstWindow();
         assertFalse(w.defer(0, 1, true, false));

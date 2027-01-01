@@ -116,10 +116,11 @@ On QUIC the server skips the login compression packet, so neither side installs
 vanilla zlib. Netty 4.1 and later consolidate up to 32 flushes, draining at read completion,
 on the next event-loop task outside reads, on lost writability or on close.
 
-After the first chunk is encoded, [`quic.batchSmallWrites`](configuration.md#connection-settings)
+After the first chunk is encoded, [`network.batchSmallWrites`](configuration.md#connection-settings)
 can group small server writes across those flushes on Netty 4.1 and later.
 The first flush in a burst goes through immediately. Later flushes share a
-1.45 ms timer. New arrivals cannot extend its deadline, but scheduling can
+1.45 ms timer on QUIC or a 0.75 ms timer after switching to TCP.
+New arrivals cannot extend its deadline, but scheduling can
 delay the callback. After three bursts of the same size, Keel uses the
 observed write and batch counts to send earlier.
 
@@ -164,7 +165,13 @@ and before encryption. The client installs negotiated packet transforms
 before delivering the first decoded bytes, even if the server hello and the
 first compressed frame arrived together. A channel owns one native session.
 Pending write promises follow their compressed batches through Netty's
-coalescing queue. The queue drains at 256 KiB or flush without a timer.
+coalescing queue. The queue drains at 256 KiB or flush. With small-write
+batching enabled, the server can hold a flushed prefix for 0.75 ms before
+compression, using the same interaction and timer checks as QUIC. Each
+additional flush can contribute up to 512 bytes, with at most 4 KiB and
+fewer than 16 queued writes eligible for delay. The timer removes only the
+bytes covered by the last flush. Backpressure, close and the 256 KiB
+encoding threshold release that prefix immediately. TCP_NODELAY stays on.
 
 With Fabric Networking API on 1.17–26.3, the first query tick can enable
 zlib before Minecraft verifies login. ServerTick Reforged on Forge 1.19.2

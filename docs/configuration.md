@@ -113,7 +113,7 @@ server keep their existing length checks.
 | `connect.quicTimeoutMillis` | `1500` | Client deadline for QUIC plus Keel negotiation, 100–30000 ms. |
 | `network.congestion` | `bbr` | Outgoing controller for QUIC and Keel TCP. Select `bbr`, `cubic` or `newreno`. |
 | `quic.resumeGraceSeconds` | `15` | Local recovery deadline after a QUIC timeout or reset, 0–15 seconds. |
-| `quic.batchSmallWrites` | `true` | Server only, Netty 4.1 and later. Group small QUIC updates after the first chunk to reduce datagram overhead. Set to `false` to remove the extra wait. |
+| `network.batchSmallWrites` | `true` | Server only. Group small updates after the first chunk on QUIC (Netty 4.1 and later) and Keel TCP (Minecraft 1.16.5 and later). Set to `false` to remove the extra wait on new connections. |
 
 **Auto** gives QUIC a head start. On Minecraft 1.17 and later, a session
 that started on QUIC can move to TCP during play if both peers negotiate
@@ -148,10 +148,13 @@ The game does not change the host default or vanilla TCP connections. On Linux,
 check `ss -tin` during play to see the controller on each end.
 
 With [small-write batching](architecture.md#quic-data-path), the first flush
-in a burst goes through immediately. Later flushes can share a 1.45 ms timer.
+in a burst goes through immediately. Later flushes can share a timer of
+1.45 ms on QUIC or 0.75 ms on Keel TCP, including after a transport switch.
 Keel can send earlier for recurring bursts or recognized player interactions.
 Scheduling delays can extend the wait. This setting leaves client uploads,
-TCP and the chunk scheduler unchanged.
+vanilla TCP, legacy Forge TCP and the chunk scheduler unchanged.
+An existing `quic.batchSmallWrites` value applies to both transports when
+the shared key is absent. The next in-game save migrates the old key.
 
 The normal QUIC idle timeout is 8 seconds. Recovery needs both endpoints to retain
 the session and can replay up to 2 MiB per direction. Game timeouts and queue limits
@@ -196,7 +199,7 @@ deferral require the chunk acknowledgements introduced in 1.20.2.
 Through 1.20.1, `compression.adaptive` can use QUIC queue depth and round-trip
 time (RTT) at server level 3. Interaction awareness suspends this extra
 compression work after player actions. Its hold time is independent of
-`quic.batchSmallWrites`.
+`network.batchSmallWrites`.
 
 | Key | Default | Effect |
 |---|---|---|

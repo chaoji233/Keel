@@ -75,6 +75,7 @@ public final class ConnectionMetrics {
     private int originalTileBytes;
     private long nextPressureSample;
     private volatile long lastInteraction;
+    private BurstPriority burstPriority;
     private volatile long tcpQueryNanos;
     private volatile String tcpFallback;
     private volatile boolean extensionEncryption;
@@ -89,6 +90,7 @@ public final class ConnectionMetrics {
     private ConnectionMetrics(Channel channel, boolean server, boolean compare) {
         this.channel = channel;
         this.server = server;
+        if (channel instanceof QuicChannel) burstPriority = ((QuicChannel) channel).burstPriority();
         owner = server ? ServerMetrics.of(channel) : null;
         payloads = server ? new ConcurrentHashMap<>() : java.util.Collections.emptyMap();
         network = server ? null : new NetworkTraffic(channel.remoteAddress());
@@ -155,10 +157,12 @@ public final class ConnectionMetrics {
         return autoTrace;
     }
 
+    void burstPriority(BurstPriority priority) { burstPriority = priority; }
+
     /** Called by the packet encoder hook after a packet was serialized. Event loop only. */
     public void packetSent(String type, ByteBuf buf, int index, int length) {
-        if (server && channel instanceof QuicChannel) {
-            ((QuicChannel) channel).outboundPacket(type, buf, index, length);
+        if (burstPriority != null) {
+            burstPriority.observe(type, buf, index, length);
         } else if (!server && route() != null && route().tcp()) {
             observeInteraction(type);
         }

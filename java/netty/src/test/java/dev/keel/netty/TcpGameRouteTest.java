@@ -183,6 +183,8 @@ class TcpGameRouteTest {
                 await(() -> route.resumable() && peer.route().resumable());
                 assertEquals(earlyReplay, game.supports(QuicChannel.Route.EARLY_REPLAY));
                 assertEquals(earlyReplay, peer.supports(QuicChannel.Route.EARLY_REPLAY));
+                peer.eventLoop().submit(() -> ConnectionMetrics.of(peer)
+                        .packetSent("level_chunk_with_light", Unpooled.EMPTY_BUFFER, 0, 0)).sync();
                 for (QuicChannel end : new QuicChannel[]{game, peer}) {
                     end.eventLoop().submit(() -> {
                         end.enableEncryption(QuicChannelTest.cipher(Cipher.DECRYPT_MODE),
