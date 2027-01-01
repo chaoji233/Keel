@@ -570,7 +570,7 @@ A TCP failure leaves a pending QUIC attempt alive until its own deadline.
 ### Automatic transport switching
 
 On modern builds, `network.protocol=auto` can negotiate [bit 20](protocol.md#transport-switching)
-when both recovery windows are enabled and the server accepts Keel TCP.
+when both peers enable recovery and the server accepts Keel TCP.
 `QuicChannel` continues to own the game pipeline, ciphers, codec and event loop.
 `TcpGameRoute` retains up to 2 MiB of additional outgoing stream history
 per endpoint for cross-transport replay. The normal QUIC stream has no
@@ -722,7 +722,7 @@ terminal. The registry is in memory and scoped to one listening endpoint.
 **Limits.** Each sending side keeps up to 2 MiB of recent stream bytes in
 addition to its normal send queue. Cumulative progress reports release confirmed
 bytes and allow large allocations to shrink after bursts. Setting
-`quic.resumeGraceSeconds=0` skips replay storage locally. Each endpoint enforces
+`network.resumeGraceSeconds=0` skips replay storage locally. Each endpoint enforces
 its own deadline. New writes during an outage remain subject
 to the existing pressure and memory limits. If the requested offset is outside
 the retained range, the session cannot continue. No replacement starts a new

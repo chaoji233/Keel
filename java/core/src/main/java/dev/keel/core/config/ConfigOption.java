@@ -17,7 +17,7 @@ public enum ConfigOption {
     PORT(NETWORK, BOTH, RESTART, "quic.port", 0, 0, 65535),
     TCP(NETWORK, SERVER, LIVE, "tcp.enabled", true),
     CONGESTION(NETWORK, BOTH, RESTART, "network.congestion", Kind.CONTROLLER, "bbr", 0, 7),
-    GRACE(NETWORK, BOTH, RESTART, "quic.resumeGraceSeconds", 15, 0, 15),
+    GRACE(NETWORK, BOTH, RESTART, "network.resumeGraceSeconds", 15, 0, 15),
     BATCH(NETWORK, SERVER, LIVE, "network.batchSmallWrites", true),
     DELAY(NETWORK, CLIENT, CONNECT, "connect.tcpDelayMillis", 250, 0, 30000),
     TIMEOUT(NETWORK, CLIENT, CONNECT, "connect.quicTimeoutMillis", 1500, 100, 30000),
@@ -46,7 +46,6 @@ public enum ConfigOption {
     TRACE_LIMIT(RECORDING, BOTH, LIVE, "trace.maxMegabytes", 512, 1, 65536),
 
     // Append new options to preserve config_v1 wire IDs. The editor groups them for display.
-    TCP_GRACE(NETWORK, BOTH, RESTART, "tcp.resumeGraceSeconds", 15, 0, 15),
     PROTOCOL(NETWORK, CLIENT, CONNECT, "network.protocol", Kind.PROTOCOL, "auto", 0, 7);
 
     public enum Group { NETWORK, COMPRESSION, TERRAIN, SCHEDULING, PAYLOAD, RECORDING }

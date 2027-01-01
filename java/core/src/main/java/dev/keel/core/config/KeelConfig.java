@@ -24,7 +24,6 @@ public final class KeelConfig {
 
     private final boolean quicEnabled;
     private final boolean tcpEnabled;
-    private final int tcpResumeGraceSeconds;
     private final int quicPort;
     private final String congestion;
     private final int resumeGraceSeconds;
@@ -60,7 +59,6 @@ public final class KeelConfig {
         }
         quicEnabled = Boolean.parseBoolean(value(ConfigOption.QUIC));
         tcpEnabled = Boolean.parseBoolean(value(ConfigOption.TCP));
-        tcpResumeGraceSeconds = Integer.parseInt(value(ConfigOption.TCP_GRACE));
         quicPort = Integer.parseInt(value(ConfigOption.PORT));
         congestion = value(ConfigOption.CONGESTION);
         resumeGraceSeconds = Integer.parseInt(value(ConfigOption.GRACE));
@@ -102,6 +100,14 @@ public final class KeelConfig {
         if (old != null) properties.putIfAbsent(ConfigOption.CONGESTION.key, old);
         Object batch = properties.remove("quic.batchSmallWrites");
         if (batch != null) properties.putIfAbsent(ConfigOption.BATCH.key, batch);
+        String quic = (String) properties.remove("quic.resumeGraceSeconds");
+        String tcp = (String) properties.remove("tcp.resumeGraceSeconds");
+        if ((quic != null || tcp != null) && !properties.containsKey(ConfigOption.GRACE.key)) {
+            // Missing or invalid legacy values default to 15. Never extend an explicit limit.
+            int seconds = Math.min(Integer.parseInt(ConfigOption.GRACE.read(quic)),
+                    Integer.parseInt(ConfigOption.GRACE.read(tcp)));
+            properties.setProperty(ConfigOption.GRACE.key, Integer.toString(seconds));
+        }
     }
 
     /** Raw preference, including options currently disabled by a parent switch. */
@@ -145,8 +151,6 @@ public final class KeelConfig {
         return tcpEnabled;
     }
 
-    public int tcpResumeGraceSeconds() { return tcpResumeGraceSeconds; }
-
     /** UDP port for QUIC; {@code 0} means the same port as the TCP listener. */
     public int quicPort() {
         return quicPort;
@@ -157,7 +161,7 @@ public final class KeelConfig {
         return congestion;
     }
 
-    /** Extra time after physical connection loss. Zero disables stream recovery. */
+    /** Shared QUIC and Keel TCP recovery deadline. Zero also disables transport switching. */
     public int resumeGraceSeconds() {
         return resumeGraceSeconds;
     }

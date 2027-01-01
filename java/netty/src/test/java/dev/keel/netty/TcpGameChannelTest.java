@@ -93,7 +93,7 @@ class TcpGameChannelTest {
 
     private void connect(int grace) throws Exception {
         Path file = dir.resolve("tcp.properties");
-        Files.write(file, Arrays.asList("quic.enabled=false", "tcp.resumeGraceSeconds=" + grace));
+        Files.write(file, Arrays.asList("quic.enabled=false", "network.resumeGraceSeconds=" + grace));
         KeelConfig config = KeelConfig.load(file);
         InetAddress host = InetAddress.getByName("127.0.0.1");
         ServerBootstrap tcp = new ServerBootstrap().group(loops).channel(NioServerSocketChannel.class)

@@ -37,12 +37,35 @@ class ConfigStoreTest {
         }
     }
 
+    @Test void recoveryMigratesBothLegacyKeysWithoutExtendingEitherLimit() throws Exception {
+        Path file = directory.resolve("settings.properties");
+        for (String[] sample : new String[][] {
+                {"7", "quic.resumeGraceSeconds=7"},
+                {"9", "tcp.resumeGraceSeconds=9"},
+                {"0", "quic.resumeGraceSeconds=15", "tcp.resumeGraceSeconds=0"},
+                {"3", "quic.resumeGraceSeconds=3", "tcp.resumeGraceSeconds=12"},
+                {"8", "quic.resumeGraceSeconds=invalid", "tcp.resumeGraceSeconds=8"},
+                {"11", "quic.resumeGraceSeconds=0", "tcp.resumeGraceSeconds=2", "network.resumeGraceSeconds=11"}
+        }) {
+            Files.write(file, Arrays.asList(sample).subList(1, sample.length));
+            ConfigStore store = new ConfigStore(file);
+            assertEquals(Integer.parseInt(sample[0]), store.server().resumeGraceSeconds());
+            store.save(0, CLIENT, true, Collections.singletonMap(LEVEL, "5"));
+            Properties saved = new Properties();
+            try (java.io.InputStream in = Files.newInputStream(file)) { saved.load(in); }
+            assertEquals(sample[0], saved.getProperty("network.resumeGraceSeconds"));
+            assertFalse(saved.containsKey("quic.resumeGraceSeconds"));
+            assertFalse(saved.containsKey("tcp.resumeGraceSeconds"));
+            assertEquals(store.server().resumeGraceSeconds(), KeelConfig.load(file).resumeGraceSeconds());
+        }
+    }
+
     @Test void allOptionsRoundTripWithBoundsAndExplicitScopes() throws Exception {
         Path file = directory.resolve("keel.properties");
         ConfigStore store = new ConfigStore(file);
         Properties properties = new Properties();
         try (java.io.InputStream in = Files.newInputStream(file)) { properties.load(in); }
-        assertEquals(29, properties.size());
+        assertEquals(28, properties.size());
         assertEquals(properties.size(), ConfigOption.values().length);
         Map<ConfigOption, String> edits = new EnumMap<>(ConfigOption.class);
         for (ConfigOption option : ConfigOption.values()) {

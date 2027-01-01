@@ -56,7 +56,7 @@ discard changes.
 |---|---|
 | Immediate | Server chunk scheduling, small-write batching, server transport permissions and recording on either side update during play. See the transport limits below. |
 | Next connection | Client protocol selection and connection timing, compression and negotiated cache features apply to new sessions. |
-| On restart | Server port, congestion control, recovery deadlines, terrain delta history and the public channel list retain their running values. Enabling a server transport that was off at startup also requires a restart. Hover over a pending option to see its running value. Restart the game for a LAN host. |
+| On restart | Server port, congestion control, recovery time, terrain delta history and the public channel list retain their running values. Enabling a server transport that was off at startup also requires a restart. Hover over a pending option to see its running value. Restart the game for a LAN host. |
 
 The server checks permissions again on save. If another operator saved first,
 reopen the screen to get the current values. After manual edits to the file,
@@ -72,7 +72,7 @@ restart the affected process before saving through the editor.
 | Use Simple Voice Chat on a LAN world | Leave `quic.port=0`. On modern builds, when QUIC owns the LAN port, Keel keeps the existing voice socket open. Simple Voice Chat tells joining clients which UDP port to use. |
 | Use a proxy that parses Minecraft packets | Unless the proxy explicitly supports Keel, set `network.protocol=vanilla` on the client. |
 | Keep caching in memory only | On the client set `chunkCache.persistent=false` and leave `payloadCache.channels=` empty. |
-| Reduce per-connection memory | Disable `chunkCache.retention` to lower the terrain dictionary limit, or `chunkCache.enabled` to turn it off. Set `quic.resumeGraceSeconds=0` and `tcp.resumeGraceSeconds=0` to disable recovery and its replay storage. |
+| Reduce per-connection memory | Disable `chunkCache.retention` to lower the terrain dictionary limit, or `chunkCache.enabled` to turn it off. Set `network.resumeGraceSeconds=0` to disable recovery and its replay storage. |
 
 On a LAN host, `/keel status` shows the separate voice port if Keel prevented
 a port conflict. Allow that UDP port through the host firewall if needed.
@@ -108,18 +108,17 @@ server keep their existing length checks.
 | `quic.enabled` | `true` | Allow incoming QUIC connections on the server. |
 | `quic.port` | `0` | Follow the TCP port number, or specify a UDP port from 1 to 65535. |
 | `tcp.enabled` | `true` | Allow Keel TCP on the server. Disabling it leaves the vanilla TCP listener open. |
-| `tcp.resumeGraceSeconds` | `15` | Local Keel TCP recovery deadline after detecting an interruption, 0–15 seconds. Requires both endpoints on Minecraft 1.17 or later. Zero disables the feature. |
+| `network.resumeGraceSeconds` | `15` | Seconds to retain a session after detecting a disconnect, from 0 to 15. Applies to QUIC and Keel TCP. Zero disables recovery and in-game transport switching. Keel TCP recovery requires Minecraft 1.17 or later on both ends. |
 | `connect.tcpDelayMillis` | `250` | Client head start for QUIC, 0–30000 ms. Zero starts both together except on 1.7.10. An early QUIC failure starts TCP immediately. |
 | `connect.quicTimeoutMillis` | `1500` | Client deadline for QUIC plus Keel negotiation, 100–30000 ms. |
 | `network.congestion` | `bbr` | Outgoing controller for QUIC and Keel TCP. Select `bbr`, `cubic` or `newreno`. |
-| `quic.resumeGraceSeconds` | `15` | Local recovery deadline after a QUIC timeout or reset, 0–15 seconds. |
 | `network.batchSmallWrites` | `true` | Server only. Group small updates after the first chunk on QUIC (Netty 4.1 and later) and Keel TCP (Minecraft 1.16.5 and later). Turning it off releases pending flushed updates and removes the extra wait on current and new connections. |
 
 **Auto** gives QUIC a head start. On Minecraft 1.17 and later, a session
 that started on QUIC can move to TCP during play if both peers negotiate
 [transport switching](architecture.md#automatic-transport-switching).
-This requires both listeners on the same server and nonzero TCP and QUIC
-recovery deadlines on both ends. Older versions and sessions that started
+This requires both listeners on the same server and a nonzero recovery
+time on both ends. Older versions and sessions that started
 on TCP keep their original transport. A failed probe does not start a new login.
 
 **TCP** skips UDP. **QUIC** waits for QUIC negotiation without an early
@@ -144,6 +143,12 @@ Enabling both restores automatic selection on compatible sessions.
 This preserves recovery and keeps the UDP port bound. Vanilla TCP remains
 available. Restart with QUIC off to release its port. You can re-enable a
 transport that was active at startup without restarting.
+
+**Disconnect recovery time.** The shared setting applies on the next client
+connection or server restart. If `network.resumeGraceSeconds` is absent,
+Keel reads `quic.resumeGraceSeconds` and `tcp.resumeGraceSeconds`. A single
+old value applies to both transports. If they differ, the shorter time wins
+so that zero stays disabled. The next in-game save replaces both old keys.
 
 **Congestion control.** Each endpoint chooses its own outgoing algorithm.
 For example, the server controls chunk downloads. The client controls uploads.

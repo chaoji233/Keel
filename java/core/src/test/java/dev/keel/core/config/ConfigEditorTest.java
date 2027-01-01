@@ -32,7 +32,7 @@ class ConfigEditorTest {
         assertFalse(guest.tabs());
         assertFalse(guest.select(SERVER));
         assertFalse(guest.select(BOTH));
-        assertEquals(20, guest.matches().size());
+        assertEquals(19, guest.matches().size());
         assertFalse(guest.matches().contains(QUIC));
         assertFalse(guest.matches().contains(TCP));
         assertEquals(java.util.Arrays.asList("auto", "tcp", "quic"), guest.choices(PROTOCOL));
@@ -40,7 +40,7 @@ class ConfigEditorTest {
         assertTrue(server.open(1).values.isEmpty());
         assertFalse(server.open(2).values.containsKey(TRACE));
         assertFalse(server.open(3).values.containsKey(TRACE_LIMIT));
-        assertEquals(25, server.open(4).values.size());
+        assertEquals(24, server.open(4).values.size());
         ConfigEditor host = open(local, true, server.open(4));
         assertFalse(host.tabs());
         assertEquals(BOTH, host.scope());
@@ -56,7 +56,8 @@ class ConfigEditorTest {
         assertTrue(editor.detail(PORT).contains("game_port"));
         editor.edit(PROTOCOL, "tcp");
         assertTrue(editor.detail(PORT).contains("requires_quic"));
-        assertFalse(editor.detail(TCP_GRACE).contains("requires_quic"));
+        assertTrue(editor.detail(GRACE).contains("QUIC + Keel TCP"));
+        assertTrue(editor.timing(GRACE).endsWith(".connect"));
         for (String query : new String[]{"BBR", "cubic", "NewReno", "quic.congestion", "network.congestion"}) {
             editor.filter("network", query);
             assertEquals(Collections.singletonList(CONGESTION), editor.matches());
@@ -147,23 +148,26 @@ class ConfigEditorTest {
         assertTrue(vanilla.choices(PROTOCOL).contains("vanilla"));
     }
 
-    @Test void tcpRecoveryKeepsExistingWireIdsAndUsesTheListenerSnapshot() throws IOException {
+    @Test void recoveryHasOneRowAndUsesTheListenerSnapshot() throws IOException {
         ConfigStore store = new ConfigStore(directory.resolve("server"));
         ConfigService server = new ConfigService(store, edits -> fail("Unexpected trace change"));
         ConfigEditor editor = open(service("client"), false, server.open(4));
         assertEquals(26, TRACE_LIMIT.ordinal());
-        assertEquals(27, TCP_GRACE.ordinal());
-        assertTrue(editor.matches().indexOf(TCP_GRACE) < editor.matches().indexOf(LEVEL));
-        editor.filter("network", "tcp.resumeGraceSeconds");
-        assertEquals(Collections.singletonList(TCP_GRACE), editor.matches());
-        editor.edit(TCP_GRACE, "16");
+        assertEquals(4, GRACE.ordinal());
+        assertTrue(editor.matches().indexOf(GRACE) < editor.matches().indexOf(LEVEL));
+        for (String term : new String[]{"tcp.resumeGraceSeconds", "quic.resumeGraceSeconds", "resumeGraceSeconds"}) {
+            editor.filter("network", term);
+            assertEquals(Collections.singletonList(GRACE), editor.matches());
+        }
+        editor.edit(GRACE, "16");
         assertFalse(editor.canSave());
-        editor.edit(TCP_GRACE, "0");
+        editor.edit(GRACE, "0");
+        assertTrue(editor.detail(GRACE).contains("off"));
         editor.submit(message -> editor.receive(server.receive(message, 4)));
-        assertEquals(0, store.saved().tcpResumeGraceSeconds());
-        assertEquals(15, store.server().tcpResumeGraceSeconds());
-        assertTrue(editor.pending(TCP_GRACE));
-        assertEquals(0, KeelConfig.load(directory.resolve("server")).tcpResumeGraceSeconds());
+        assertEquals(0, store.saved().resumeGraceSeconds());
+        assertEquals(15, store.server().resumeGraceSeconds());
+        assertTrue(editor.pending(GRACE));
+        assertEquals(0, KeelConfig.load(directory.resolve("server")).resumeGraceSeconds());
     }
 
     @Test void filtersAndResetKeepHiddenEditsAndValidateTheWholeDraft() throws IOException {

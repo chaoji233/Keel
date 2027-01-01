@@ -13,6 +13,8 @@ import java.util.Map;
 /** Minecraft VarInts and UTF-8 strings, shared across both generations of Netty. */
 public final class ConfigCodec {
     public static final String CHANNEL = "keel:config_v1";
+    // ID 4 now covers both transports. Keep the old TCP slot out of the option list.
+    private static final int LEGACY_TCP_GRACE = 27;
     private static final ConfigOption[] OPTIONS = ConfigOption.values();
     private static final Action[] ACTIONS = Action.values();
 
@@ -32,10 +34,13 @@ public final class ConfigCodec {
     }
 
     private static Map<ConfigOption, String> readMap(ByteBuf in) {
-        int count = index(in, OPTIONS.length + 1);
+        int count = index(in, OPTIONS.length + 2);
         Map<ConfigOption, String> result = new EnumMap<>(ConfigOption.class);
+        String tcpGrace = null;
         for (int i = 0; i < count; i++) {
-            ConfigOption key = OPTIONS[index(in, OPTIONS.length)];
+            int id = index(in, OPTIONS.length + 1);
+            ConfigOption key = id == LEGACY_TCP_GRACE ? ConfigOption.GRACE
+                    : OPTIONS[id > LEGACY_TCP_GRACE ? id - 1 : id];
             int size = in.readUnsignedByte();
             if (size >= 128) size = (size & 127) | (index(in, 128) << 7);
             // All valid config_v1 values are ASCII. The longest list is 8191 bytes.
@@ -44,25 +49,46 @@ public final class ConfigCodec {
             }
             String value = in.toString(in.readerIndex(), size, StandardCharsets.UTF_8);
             in.skipBytes(size);
-            if (result.put(key, value) != null) throw new DecoderException("Duplicate Keel option");
+            if (id == LEGACY_TCP_GRACE) {
+                if (tcpGrace != null) throw new DecoderException("Duplicate Keel option");
+                tcpGrace = value;
+            } else if (result.put(key, value) != null) throw new DecoderException("Duplicate Keel option");
+        }
+        if (tcpGrace != null) {
+            String quicGrace = result.get(ConfigOption.GRACE);
+            try {
+                int seconds = Integer.parseInt(ConfigOption.GRACE.validate(tcpGrace));
+                if (quicGrace != null) seconds = Math.min(seconds, Integer.parseInt(ConfigOption.GRACE.validate(quicGrace)));
+                result.put(ConfigOption.GRACE, Integer.toString(seconds));
+            } catch (IllegalArgumentException invalid) {
+                throw new DecoderException("Invalid recovery time", invalid);
+            }
         }
         return result;
     }
 
     public static void write(ByteBuf out, ConfigMessage message) {
         out.writeByte(message.action.ordinal()).writeLong(message.revision);
-        writeMap(out, message.values);
-        writeMap(out, message.running);
+        writeMap(out, message.values, message.action == Action.EDIT);
+        writeMap(out, message.running, false);
     }
 
-    private static void writeMap(ByteBuf out, Map<ConfigOption, String> map) {
-        out.writeByte(map.size());
+    private static void writeMap(ByteBuf out, Map<ConfigOption, String> map, boolean edit) {
+        // Mirror an edit for older servers that still store the two deadlines separately.
+        boolean mirror = edit && map.containsKey(ConfigOption.GRACE);
+        out.writeByte(map.size() + (mirror ? 1 : 0));
         map.forEach((key, value) -> {
-            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-            out.writeByte(key.ordinal());
-            if (bytes.length >= 128) out.writeByte(bytes.length | 128).writeByte(bytes.length >>> 7);
-            else out.writeByte(bytes.length);
-            out.writeBytes(bytes);
+            int id = key.ordinal();
+            writeEntry(out, id >= LEGACY_TCP_GRACE ? id + 1 : id, value);
         });
+        if (mirror) writeEntry(out, LEGACY_TCP_GRACE, map.get(ConfigOption.GRACE));
+    }
+
+    private static void writeEntry(ByteBuf out, int id, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        out.writeByte(id);
+        if (bytes.length >= 128) out.writeByte(bytes.length | 128).writeByte(bytes.length >>> 7);
+        else out.writeByte(bytes.length);
+        out.writeBytes(bytes);
     }
 }

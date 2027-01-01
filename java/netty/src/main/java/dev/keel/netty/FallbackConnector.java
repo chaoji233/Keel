@@ -75,10 +75,10 @@ public final class FallbackConnector extends DefaultChannelPromise {
         int udpPort = settings.quicPort() == 0 ? port : settings.quicPort();
         QuicChannel quic = QuicChannel.client(loop, new InetSocketAddress(host, udpPort), tcp.config().handler());
         FallbackConnector result = new FallbackConnector(quic, loop, tcp.clone(loop), new InetSocketAddress(host, port));
-        if (resume && useQuic && settings.automaticProtocol() && settings.resumeGraceSeconds() > 0) {
+        if (resume && useQuic && settings.automaticProtocol()) {
             quic.routes(game -> new TcpGameRoute(game, settings, result.bootstrap, result.remote, null));
         }
-        result.tcpGrace = resume ? settings.tcpResumeGraceSeconds() : 0;
+        result.tcpGrace = resume ? settings.resumeGraceSeconds() : 0;
         loop.execute(() -> result.start(loop, settings, useQuic));
         return result;
     }

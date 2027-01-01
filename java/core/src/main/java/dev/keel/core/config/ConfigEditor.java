@@ -23,7 +23,7 @@ public final class ConfigEditor {
     // Display order is independent of the stable config_v1 wire IDs.
     private static final List<ConfigOption> NETWORK_ORDER = Arrays.asList(
             ConfigOption.PROTOCOL, ConfigOption.QUIC, ConfigOption.TCP, ConfigOption.CONGESTION, ConfigOption.PORT,
-            ConfigOption.GRACE, ConfigOption.TCP_GRACE, ConfigOption.DELAY, ConfigOption.TIMEOUT, ConfigOption.BATCH);
+            ConfigOption.GRACE, ConfigOption.DELAY, ConfigOption.TIMEOUT, ConfigOption.BATCH);
 
     private final ConfigService local;
     private final Labels labels;
@@ -115,6 +115,7 @@ public final class ConfigEditor {
                 continue;
             }
             String keywords = text(key.key) + " " + key.key + " " + text(name);
+            if (key == ConfigOption.GRACE) keywords += " quic.resumeGraceSeconds tcp.resumeGraceSeconds Keel TCP";
             if (key == ConfigOption.BATCH) keywords += " quic.batchSmallWrites Keel TCP 合并小数据包";
             if (key == ConfigOption.CONGESTION) {
                 keywords += " quic.congestion tcp " + String.join(" ", choices(key));
@@ -219,13 +220,9 @@ public final class ConfigEditor {
         String protocol = value(ConfigOption.PROTOCOL);
         // Keep dependent values editable so users can prepare changes before enabling a transport.
         switch (key) {
-            case PORT: case GRACE: case DELAY: case TIMEOUT:
+            case PORT: case DELAY: case TIMEOUT:
                 if (scope == Side.CLIENT ? "tcp".equals(protocol) || "vanilla".equals(protocol)
                         : "false".equals(value(ConfigOption.QUIC))) return text("requires_quic");
-                break;
-            case TCP_GRACE:
-                if (scope == Side.CLIENT ? "quic".equals(protocol) || "vanilla".equals(protocol)
-                        : "false".equals(value(ConfigOption.TCP))) return text("requires_tcp");
                 break;
             default: break;
         }
@@ -234,9 +231,7 @@ public final class ConfigEditor {
                 if ("0".equals(value(key))) return text("game_port") + " · " + timing;
                 break;
             case GRACE:
-            case TCP_GRACE:
-                if ("0".equals(value(key))) return text("off") + " · " + timing;
-                break;
+                return ("0".equals(value(key)) ? text("off") : "QUIC + Keel TCP") + " · " + timing;
             case WINDOW:
             case PEER_WINDOW:
                 try {

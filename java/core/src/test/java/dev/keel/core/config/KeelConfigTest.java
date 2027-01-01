@@ -127,7 +127,7 @@ class KeelConfigTest {
         Path file = directory.resolve("keel.properties");
         assertEquals(15, KeelConfig.load(file).resumeGraceSeconds());
         for (String value : new String[]{"0", "7", "15", "16", "-1", "bad"}) {
-            String line = "quic.resumeGraceSeconds=" + value;
+            String line = "network.resumeGraceSeconds=" + value;
             Files.write(file, line.getBytes(StandardCharsets.UTF_8));
             int expected = value.equals("0") ? 0 : value.equals("7") ? 7 : 15;
             assertEquals(expected, KeelConfig.load(file).resumeGraceSeconds());

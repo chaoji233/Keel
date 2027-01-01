@@ -91,7 +91,7 @@ final class TcpGameRoute implements QuicChannel.Route {
         this.dial = dial;
         this.target = target;
         this.listener = listener;
-        grace = settings.tcpResumeGraceSeconds();
+        grace = settings.resumeGraceSeconds();
         congestion = CongestionControl.fromName(settings.congestion());
         quicRx = game.wireBytesReceived();
         quicTx = game.wireBytesSent();

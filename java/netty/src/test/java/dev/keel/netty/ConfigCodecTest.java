@@ -32,6 +32,37 @@ class ConfigCodecTest {
         }
     }
 
+    @Test void recoveryHasOneRowAndPreservesLegacyWireIds() {
+        ByteBuf data = Unpooled.buffer();
+        try {
+            Map<ConfigOption, String> settings = new EnumMap<>(ConfigOption.class);
+            settings.put(ConfigOption.GRACE, "7");
+            settings.put(ConfigOption.PROTOCOL, "tcp");
+            ConfigCodec.write(data, new ConfigMessage(ConfigMessage.Action.OPEN, 1, settings, Collections.emptyMap()));
+            assertEquals(2, data.getUnsignedByte(9));
+            assertEquals(4, data.getUnsignedByte(10));
+            assertEquals(28, data.getUnsignedByte(13));
+            assertEquals(settings, ConfigCodec.read(data).values);
+
+            data.clear().writeByte(ConfigMessage.Action.OPEN.ordinal()).writeLong(2).writeByte(2);
+            data.writeByte(27).writeByte(1).writeByte('3').writeByte(4).writeByte(1).writeByte('9').writeByte(0);
+            assertEquals(Collections.singletonMap(ConfigOption.GRACE, "3"), ConfigCodec.read(data).values);
+
+            ConfigMessage edit = new ConfigMessage(ConfigMessage.Action.EDIT, 2,
+                    Collections.singletonMap(ConfigOption.GRACE, "0"), Collections.emptyMap());
+            ConfigCodec.write(data.clear(), edit);
+            assertEquals(4, data.getUnsignedByte(10));
+            assertEquals(27, data.getUnsignedByte(13));
+            assertEquals(edit.values, ConfigCodec.read(data).values);
+
+            data.clear().writeByte(ConfigMessage.Action.EDIT.ordinal()).writeLong(2).writeByte(2);
+            data.writeByte(27).writeByte(1).writeByte('0').writeByte(27).writeByte(1).writeByte('7').writeByte(0);
+            assertThrows(DecoderException.class, () -> ConfigCodec.read(data));
+        } finally {
+            data.release();
+        }
+    }
+
     @Test void invalidIndexesAndTrailingDataAreRejected() {
         ByteBuf data = Unpooled.buffer();
         try {

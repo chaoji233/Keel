@@ -308,7 +308,7 @@ Restart the proxy between trials. Run with `--help` for directional options.
 
 For Keel TCP, run `./gradlew :java:netty:test --tests '*TcpGameChannelTest'`
 to exercise repeated recovery, expiry and intentional disconnects on loopback.
-Compare a fresh connection with `tcp.resumeGraceSeconds=0` against a fresh
+Compare a fresh connection with `network.resumeGraceSeconds=0` against a fresh
 one with recovery enabled on both peers. Count the initial login, the
 uninterrupted stream and the recovered stream separately. A successful
 replacement adds TLS setup and replay bytes, then TLS record overhead.
