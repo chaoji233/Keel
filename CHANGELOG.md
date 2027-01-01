@@ -18,6 +18,7 @@
 
 ### Performance
 
+- Auto keeps game traffic moving during protocol changes and reacts sooner when UDP stops responding.
 - Reduced CPU work when estimating large mod sync packets during login and repeat joins.
 - Servers reuse vanilla size estimates for identical chunk packets when players load the same terrain.
 - Small, repetitive server updates use less bandwidth over QUIC and Keel TCP.

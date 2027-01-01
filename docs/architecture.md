@@ -570,24 +570,38 @@ per endpoint for cross-transport replay. The normal QUIC stream has no
 additional per-packet fields. Each peer sends one certificate fingerprint
 at setup. No standby TCP connection is maintained while QUIC is healthy.
 
-The client samples QUIC statistics once a second. Five consecutive samples
+The client evaluates QUIC quality once a second. Five consecutive samples
 with high RTT, growing delay during a sustained download, a large send queue
-or substantial recent loss can trigger a TCP test. Connection recovery or
-five intervals of outbound activity with no incoming UDP bytes also trigger
-a test. The client tries the original TCP address even if UDP uses a different
-port. Unsuccessful quality probes are normally spaced at least 30 seconds
-apart. During a blackout this interval drops to two seconds.
+or substantial recent loss can trigger a TCP test. When game data stops
+arriving, the client also checks existing UDP counters every 250 ms.
+Two or more intervals with outgoing traffic and no incoming bytes for
+five RTTs (bounded to 1–5 seconds) indicate a possible outage. The client
+tries the original TCP address even if UDP uses a different port. Failed
+probes are normally spaced at least 30 seconds apart, or two seconds
+during an outage.
 
-After mutual TLS, the client times three exchanges. For a sustained slow
-download it requests 4 KiB in each reply. Outside an outage, all replies must
-beat the observed QUIC RTT. The median must improve by at least 30% and
-15 ms, or the download test must indicate over 1.5 times the recent delivery
-rate. These are heuristics. They cannot identify ISP policies or predict
-future performance. A failed quality check leaves the original path active.
+The client prepares TLS off the game event loop. After mutual authentication
+it checks whether a suspected outage or QUIC recovery is still in progress.
+If so, it can request a handoff immediately. Otherwise, normal quality tests
+require three replies. For a latency improvement, every reply must beat
+QUIC and the median must improve by at least 30% and 15 ms.
+
+During a sustained download, the reference RTT is the median of five
+QUIC samples. Each TCP reply carries 4 KiB. Timing the last two together
+also allows a switch for over 1.5 times the recent delivery rate, provided
+the slowest reply exceeds the reference by at most 20% and 10 ms and
+exceeds the latest sample by at most 15 ms. A failed test leaves QUIC active.
+These measurements cannot identify ISP policies or predict future performance.
+
+The client keeps reading QUIC until TCP confirms the handoff. With
+[bit 21](protocol.md#transport-switching), the final probe reply lets
+the client start sending game data on TCP without waiting for confirmation.
 
 On TCP the existing QUIC path can still exchange keepalives or recover.
 After at least 120 seconds on TCP and ten healthy samples, a round trip
 on that path must confirm recovery before moving game traffic back.
+The client defers a return within 500 ms of actions such as attacks,
+item use and inventory clicks. TCP stays active until QUIC accepts the return.
 A download-related switch also checks a 4 KiB reply. If the original QUIC
 session expires, TCP continues for the rest of the login. A fresh TCP login
 does not initiate a QUIC upgrade. Both modes respect the game's own deadlines.

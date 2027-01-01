@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import javax.crypto.Cipher;
+import java.io.ByteArrayOutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.Collections;
@@ -36,9 +37,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class TcpGameRouteTest {
     @Test void idleTrafficAloneCannotTriggerAnOutage() {
         TcpGameQuality quality = new TcpGameQuality();
-        for (int i = 0; i < 10; i++) assertFalse(quality.stalled(500, 500));
-        for (int i = 1; i <= 5; i++) assertEquals(i == 5, quality.stalled(500, 500 + i));
-        assertFalse(quality.stalled(501, 506));
+        for (int i = 0; i < 10; i++) assertFalse(quality.stalled(i * 250, 500, 500, 30000));
+        for (int i = 1; i <= 5; i++) assertEquals(i >= 4, quality.stalled(2250 + i * 250, 500, 500 + i, 30000));
+        assertFalse(quality.stalled(3750, 501, 506, 30000));
+        assertFalse(quality.stalled(4000, 501, 507, 400000));
+        assertFalse(quality.stalled(5000, 501, 508, 400000));
+        assertTrue(quality.stalled(6000, 501, 509, 400000));
+        assertFalse(quality.stalled(6250, 502, 510, 400000));
     }
 
     @Test void noProbeOnSpikesAndNoSwitchWithoutClearImprovement() {
@@ -71,7 +76,29 @@ class TcpGameRouteTest {
         }
         assertEquals(4096, quality.probeBytes());
         assertFalse(quality.better(new long[]{80000, 90000, 85000}));
+        assertFalse(quality.better(new long[]{34000, 35000, 43000}));
+        assertTrue(quality.better(new long[]{34000, 35000, 39000}));
         assertTrue(quality.better(new long[]{1000, 1500, 2000}));
+    }
+
+    @Test void fasterBurstMustStillOfferEnoughBandwidth() {
+        TcpGameQuality quality = new TcpGameQuality();
+        for (int second = 1; second <= 5; second++) {
+            quality.delivery(98304, 48);
+            quality.sample(second, false, false, 60000, 20000, second * 20, 0, 0);
+        }
+        assertFalse(quality.better(new long[]{50000, 51000, 59000}));
+        assertTrue(quality.better(new long[]{50000, 51000, 54000}));
+    }
+
+    @Test void downloadComparisonToleratesOneQuietSampleButRespectsCurrentLatency() {
+        TcpGameQuality quality = new TcpGameQuality();
+        for (int second = 1; second <= 5; second++) {
+            quality.delivery(49152, 35);
+            quality.sample(second, false, false, second == 5 ? 50000 : 70000, 20000, second * 20, 0, 0);
+        }
+        assertTrue(quality.better(new long[]{58000, 61000, 64000}));
+        assertFalse(quality.better(new long[]{60000, 62000, 70000}));
     }
 
     private static void await(BooleanSupplier condition) throws Exception {
@@ -81,6 +108,36 @@ class TcpGameRouteTest {
     }
 
     @Test void encryptedRoundTripAcrossBothCarriersKeepsOneGameInitializer() throws Exception {
+        roundTrip(true);
+    }
+
+    @Test void switchingStillWorksWithTheOriginalProbeFormat() throws Exception {
+        roundTrip(false);
+    }
+
+    private static void streamDuringSwitch(QuicChannel game, BlockingQueue<byte[]> responses,
+                                           Random random, BooleanSupplier complete) throws Exception {
+        ByteArrayOutputStream expected = new ByteArrayOutputStream();
+        ByteArrayOutputStream actual = new ByteArrayOutputStream();
+        // Keep writing through negotiation, including while replies from the old
+        // path are in flight. Compression and replay may change read boundaries.
+        for (int i = 0; i < 500 && (i < 30 || !complete.getAsBoolean()); i++) {
+            byte[] data = new byte[127 + random.nextInt(1024)];
+            random.nextBytes(data);
+            expected.write(data);
+            game.writeAndFlush(Unpooled.wrappedBuffer(data));
+            Thread.sleep(1);
+        }
+        await(complete);
+        while (actual.size() < expected.size()) {
+            byte[] part = responses.poll(3, TimeUnit.SECONDS);
+            assertNotNull(part);
+            actual.write(part);
+        }
+        assertArrayEquals(expected.toByteArray(), actual.toByteArray());
+    }
+
+    private static void roundTrip(boolean earlyReplay) throws Exception {
         assertTrue(NativeLibrary.load(NativeLibrary.defaultCacheDir()));
         InetAddress host = InetAddress.getByName("127.0.0.1");
         NioEventLoopGroup loops = new NioEventLoopGroup(3);
@@ -103,7 +160,14 @@ class TcpGameRouteTest {
             }
         };
         ServerBootstrap tcp = new ServerBootstrap().group(loops).channel(NioServerSocketChannel.class).childHandler(init);
-        QuicChannel.Routes routes = TcpGameChannel.listen(tcp, config);
+        QuicChannel.Routes listener = TcpGameChannel.listen(tcp, config);
+        QuicChannel.Routes routes = earlyReplay ? listener : new QuicChannel.Routes() {
+            @Override public int capabilities() { return QuicChannel.Route.CAPABILITY; }
+            @Override public QuicChannel.Route open(QuicChannel game) throws java.io.IOException {
+                return listener.open(game);
+            }
+            @Override public void close() { listener.close(); }
+        };
         Channel listen = tcp.bind(host, 0).sync().channel();
         int port = ((InetSocketAddress) listen.localAddress()).getPort();
         try (QuicServer server = QuicServer.bind(host, 0, "bbr",
@@ -117,6 +181,8 @@ class TcpGameRouteTest {
                 TcpGameRoute route = (TcpGameRoute) game.route();
                 assertNotNull(route);
                 await(() -> route.resumable() && peer.route().resumable());
+                assertEquals(earlyReplay, game.supports(QuicChannel.Route.EARLY_REPLAY));
+                assertEquals(earlyReplay, peer.supports(QuicChannel.Route.EARLY_REPLAY));
                 for (QuicChannel end : new QuicChannel[]{game, peer}) {
                     end.eventLoop().submit(() -> {
                         end.enableEncryption(QuicChannelTest.cipher(Cipher.DECRYPT_MODE),
@@ -133,13 +199,15 @@ class TcpGameRouteTest {
                         game.eventLoop().submit(() -> {
                             for (int i = 0; i < 5; i++) route.sample(now + i, false, 400000, 15000, 20, 0, 0);
                         }).sync();
-                        await(() -> game.usingTcp() && peer.usingTcp() && !route.recovering());
+                        streamDuringSwitch(game, responses, random, () -> game.usingTcp() && peer.usingTcp());
+                        assertFalse(route.recovering());
+                        assertEquals(0, route.resumptions());
                         assertTrue(route.sent() > 0 && route.received() > 0);
                     } else if (phase == 2) {
                         game.eventLoop().submit(() -> {
                             for (int i = 0; i < 10; i++) route.sample(now + 180 + i, false, 10000, 10000, 40, 0, 0);
                         }).sync();
-                        await(() -> !game.usingTcp() && !peer.usingTcp());
+                        streamDuringSwitch(game, responses, random, () -> !game.usingTcp() && !peer.usingTcp());
                     }
                     assertEquals(phase == 1 ? "Keel TCP" : "QUIC", metrics.transport());
                     for (int i = 0; i < 5; i++) {

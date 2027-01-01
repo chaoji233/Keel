@@ -9,10 +9,12 @@ final class TcpGameQuality {
     private int bad, good, constrained;
     private long delivery;
     private boolean testDelivery;
+    private final long[] downloadRtts = new long[5];
+    private int downloadIndex;
     private long latest, floor;
     private boolean outage;
-    private long lastIncoming, lastOutgoing;
-    private int silent;
+    private long lastIncoming, lastOutgoing, lastProgress, lastCheck;
+    private int unanswered;
     private long lastProbe = Long.MIN_VALUE;
     private long switched, tcpRtt;
 
@@ -26,12 +28,23 @@ final class TcpGameQuality {
     int probeBytes() { return testDelivery ? BURST : 0; }
 
     // QUIC already sends keepalives. Only infer a blackout when writes are still going out.
-    boolean stalled(long incoming, long outgoing) {
-        silent = incoming == lastIncoming && outgoing > lastOutgoing ? Math.min(5, silent + 1) : 0;
+    boolean stalled(long nowMillis, long incoming, long outgoing, long rttMicros) {
+        if (incoming != lastIncoming || outgoing < lastOutgoing || lastOutgoing == 0) {
+            lastProgress = nowMillis;
+            unanswered = 0;
+        } else if (outgoing > lastOutgoing) {
+            // Count at most one short polling interval before the first unanswered send.
+            if (unanswered == 0) lastProgress = Math.max(lastCheck, nowMillis - 250);
+            unanswered = Math.min(2, unanswered + 1);
+        }
         lastIncoming = incoming;
         lastOutgoing = outgoing;
-        return silent >= 5;
+        lastCheck = nowMillis;
+        long patience = Math.max(1000, Math.min(5000, rttMicros / 200));
+        return unanswered >= 2 && nowMillis - lastProgress >= patience;
     }
+
+    boolean outage() { return outage; }
 
     boolean sample(long second, boolean tcp, boolean recovering, long rtt, long minimum,
                    long packets, long losses, long queued) {
@@ -39,6 +52,10 @@ final class TcpGameQuality {
         sent = packets;
         lost = losses;
         latest = rtt;
+        if (constrained != 0) {
+            downloadRtts[downloadIndex] = rtt;
+            downloadIndex = (downloadIndex + 1) % downloadRtts.length;
+        }
         floor = minimum;
         boolean congested = queued >= 65536 || (count >= 8 && drops > 0 && drops * 10 >= count);
         boolean slow = rtt >= 200000 || (minimum > 0 && rtt >= minimum + 75000)
@@ -51,7 +68,7 @@ final class TcpGameQuality {
         if (!recovering && bad < 5) return false;
         if (!newlyDown && lastProbe != Long.MIN_VALUE && second - lastProbe < (recovering ? 2 : 30)) return false;
         lastProbe = second;
-        testDelivery = !recovering && constrained >= 5;
+        testDelivery = !recovering && constrained >= downloadRtts.length;
         return true;
     }
 
@@ -59,15 +76,26 @@ final class TcpGameQuality {
         long[] sorted = samples.clone();
         Arrays.sort(sorted);
         tcpRtt = sorted[sorted.length / 2];
-        // A loss percentage alone does not predict TCP performance. Compare measured latencies.
-        boolean faster = tcpRtt + 15000 <= latest && tcpRtt * 10 <= latest * 7;
-        boolean moreCapacity = testDelivery && tcpRtt * delivery * 3 < BURST * 2000000L;
-        return outage || (bad >= 5 && (faster || moreCapacity) && sorted[sorted.length - 1] < latest);
+        long reference = latest;
+        if (testDelivery) {
+            // One quiet second or a single queue spike can distort the download comparison.
+            long[] recent = downloadRtts.clone();
+            Arrays.sort(recent);
+            reference = recent[recent.length / 2];
+        }
+        boolean faster = tcpRtt + 15000 <= reference && tcpRtt * 10 <= reference * 7;
+        long worst = sorted[sorted.length - 1];
+        // The last sample covers two consecutive 4 KiB replies. Require a 50% gain
+        // and cap the added delay even if the download would be much faster.
+        boolean moreCapacity = testDelivery && samples[2] * delivery * 3 < 2L * BURST * 2000000
+                && worst <= reference + Math.min(10000, reference / 5) && worst <= latest + 15000;
+        return outage || (bad >= 5 && ((faster && worst < Math.min(latest, reference)) || moreCapacity));
     }
 
     void switched(long second) {
         switched = second;
-        good = bad = constrained = silent = 0;
+        good = bad = constrained = unanswered = 0;
+        outage = false;
         lastProbe = second;
     }
 

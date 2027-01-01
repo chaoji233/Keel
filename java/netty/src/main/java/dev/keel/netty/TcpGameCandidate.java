@@ -26,24 +26,24 @@ final class TcpGameCandidate extends ChannelInboundHandlerAdapter {
 
     private TcpGameCandidate(TcpGameRoute route) { this.route = route; }
 
-    static void dial(Channel ch, TcpGameRoute route) {
+    static void dial(Channel ch, TcpGameRoute route, SslHandler ssl) {
         ch.pipeline().addLast(new ChannelInboundHandlerAdapter() {
             @Override public void channelActive(ChannelHandlerContext ctx) throws Exception {
                 ch.writeAndFlush(ch.alloc().buffer(36).writeInt(TcpGameRoute.MAGIC).writeBytes(route.peer()));
-                secure(ch, route);
+                secure(ch, route, ssl);
                 ctx.pipeline().remove(this);
             }
             @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) { ctx.close(); }
         });
     }
 
-    static void secure(Channel ch, TcpGameRoute route) throws Exception {
+    static void secure(Channel ch, TcpGameRoute route, SslHandler prepared) throws Exception {
         boolean server = route.game.serverSide();
         Exchange exchange = new Exchange(route, ch);
         ch.closeFuture().addListener(done -> exchange.finish());
         ch.config().setOption(ChannelOption.TCP_NODELAY, true);
         TcpCongestion.apply(ch, route.congestion);
-        SslHandler ssl = route.identity.tls(server, route.peer());
+        SslHandler ssl = server ? route.identity.tls(true, route.peer()) : prepared;
         ssl.setHandshakeTimeoutMillis(3000);
         ch.pipeline().addLast(new Meter(route, server), new LengthFieldBasedFrameDecoder(16645, 3, 2), ssl, exchange);
         ssl.handshakeFuture().addListener(done -> {
@@ -59,6 +59,7 @@ final class TcpGameCandidate extends ChannelInboundHandlerAdapter {
         private int count;
         private int padding;
         private long start;
+        private long replayFrom = -1;
         private boolean finished;
 
         Exchange(TcpGameRoute route, Channel ch) {
@@ -74,12 +75,16 @@ final class TcpGameCandidate extends ChannelInboundHandlerAdapter {
         }
 
         void next(Channel ch) {
-            if (route.recovering() || count == samples.length) {
-                route.begin(ch, samples);
+            if (count == samples.length || (count == 0 && route.urgent())) {
+                route.begin(ch, samples, replayFrom);
             } else {
                 start = System.nanoTime();
                 padding = route.probeBytes();
-                ch.writeAndFlush(ch.alloc().buffer(24).writeLong(0).writeLong(count).writeLong(padding));
+                // Time the last two download replies together so the RTT is paid only once.
+                int requests = padding != 0 && count == 1 ? 2 : 1;
+                ByteBuf probes = ch.alloc().buffer(requests * 24);
+                for (int i = 0; i < requests; i++) probes.writeLong(0).writeLong(count + i).writeLong(padding);
+                ch.writeAndFlush(probes);
             }
         }
 
@@ -91,20 +96,31 @@ final class TcpGameCandidate extends ChannelInboundHandlerAdapter {
                 ctx.close();
                 return;
             }
-            if (generation == 0 && count < samples.length && offset == count
-                    && (watermark == 0 || watermark == TcpGameQuality.BURST)) {
+            if (generation == 0 && count < samples.length && offset == count && watermark >= 0) {
                 if (route.game.serverSide()) {
+                    if (watermark != 0 && watermark != TcpGameQuality.BURST) {
+                        ctx.close();
+                        return;
+                    }
                     int size = (int) watermark;
-                    ctx.writeAndFlush(ch.alloc().buffer(24 + size).writeLong(0).writeLong(count++).writeLong(size)
-                            .writeZero(size));
+                    // The client already knows the padding length. Piggyback the receive
+                    // cursor on the last authenticated reply without another round trip.
+                    if (count == samples.length - 1 && route.game.supports(QuicChannel.Route.EARLY_REPLAY)) {
+                        replayFrom = route.game.wireBytesReceived();
+                    }
+                    ctx.writeAndFlush(ch.alloc().buffer(24 + size).writeLong(0).writeLong(count++)
+                            .writeLong(replayFrom >= 0 ? replayFrom : size).writeZero(size));
                 } else {
-                    if (watermark != padding) {
+                    if (count == samples.length - 1 && route.game.supports(QuicChannel.Route.EARLY_REPLAY)) {
+                        replayFrom = watermark;
+                    } else if (watermark != padding) {
                         ctx.close();
                         return;
                     }
                     in.skipBytes(padding);
-                    padding = 0;
                     samples[count++] = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start);
+                    if (padding != 0 && count == 2) return; // Last reply already requested.
+                    padding = 0;
                     next(ch);
                 }
                 return;
@@ -116,7 +132,7 @@ final class TcpGameCandidate extends ChannelInboundHandlerAdapter {
             finish();
             TcpGameCandidate link = new TcpGameCandidate(route);
             ch.pipeline().addLast(link);
-            link.run(() -> route.attach(ch, generation, offset, watermark));
+            link.run(() -> route.attach(ch, generation, offset, watermark, replayFrom));
             ctx.pipeline().remove(this);
         }
 

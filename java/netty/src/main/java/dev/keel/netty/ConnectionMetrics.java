@@ -159,27 +159,31 @@ public final class ConnectionMetrics {
     public void packetSent(String type, ByteBuf buf, int index, int length) {
         if (server && channel instanceof QuicChannel) {
             ((QuicChannel) channel).outboundPacket(type, buf, index, length);
+        } else if (!server && route() != null && route().tcp()) {
+            observeInteraction(type);
         }
         packet(true, type, buf, index, length);
     }
 
     /** Called by the packet decoder hook for every decoded packet. Event loop only. */
     public void packetReceived(String type, ByteBuf buf, int index, int length) {
-        if (server && optimized()) {
-            switch (type) {
-                case "attack":
-                case "interact":
-                case "player_action":
-                case "use_item":
-                case "use_item_on":
-                case "container_click":
-                    lastInteraction = System.nanoTime();
-                    break;
-                default:
-                    break;
-            }
-        }
+        if (server && optimized()) observeInteraction(type);
         packet(false, type, buf, index, length);
+    }
+
+    private void observeInteraction(String type) {
+        switch (type) {
+            case "attack":
+            case "interact":
+            case "player_action":
+            case "use_item":
+            case "use_item_on":
+            case "container_click":
+                lastInteraction = System.nanoTime();
+                break;
+            default:
+                break;
+        }
     }
 
     public boolean interacting(int holdMillis) {

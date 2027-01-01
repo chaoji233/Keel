@@ -114,14 +114,20 @@ server fingerprint. It uses the same pinned mutual TLS 1.3 checks as
 
 Inside TLS, control records contain three big-endian 64-bit fields.
 A probe sends `(0, index, size)` for indices 0 through 2. The reply echoes
-the header followed by `size` zero bytes (0 or 4096). A positive first
-field requests a handoff. The request and reply each carry the same
+the header followed by `size` zero bytes (0 or 4096). If both peers negotiated
+bit 21, the last reply replaces the size field with the server's logical
+receive cursor. The padding length still matches the request. A positive
+first field requests a handoff. The request and reply each carry the same
 generation, the sender's logical receive cursor and the number of raw
 stream bytes sent on QUIC. Retries must increase the generation.
 
 The logical cursor counts Keel stream bytes including the original hello,
-outside the Minecraft ciphers. Each endpoint replays only the missing
-suffix. Bytes arriving late on QUIC up to the announced QUIC boundary are
+outside the Minecraft ciphers. With the last probe's cursor the client can
+replay the suffix immediately after its request and continue writing on TCP.
+Without that cursor (including recovery without probes), the client waits
+for the server's handoff reply before replaying. The client continues
+reading the old path until confirmation. Both peers discard any overlapping
+prefix of a replay before decryption. Bytes arriving late on QUIC up to the announced QUIC boundary are
 discarded before decoding. Beyond that boundary, the idle QUIC stream
 accepts 24-byte controls carrying a signed command, generation and value.
 Ping (`-1`) and load ping (`-5`) request an echoed timestamp (`-2`).
@@ -224,6 +230,7 @@ codec       := algorithm:u8 | level:i8 | window_log:u8
   Bit 18 (`0x40000`) enables [clientbound packet fragments](#clientbound-packet-fragments).
   Bit 19 (`0x80000`) enables [TCP recovery](#tcp-recovery) on Minecraft 1.17 and later.
   Bit 20 (`0x100000`) enables [transport switching](#transport-switching) on modern QUIC sessions.
+  Bit 21 (`0x200000`) permits early replay with bit 20.
   Ignore unknown bits and `ext`.
 
 ## Frames

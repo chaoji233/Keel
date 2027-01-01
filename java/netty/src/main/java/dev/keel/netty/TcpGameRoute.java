@@ -9,12 +9,15 @@ import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOption;
+import io.netty.handler.ssl.SslHandler;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -49,7 +52,7 @@ final class TcpGameRoute implements QuicChannel.Route {
                 socket.close();
                 return;
             }
-            TcpGameCandidate.secure(socket, route);
+            TcpGameCandidate.secure(socket, route, null);
         }
     }
 
@@ -66,11 +69,14 @@ final class TcpGameRoute implements QuicChannel.Route {
     private final ByteBuffer control = ByteBuffer.allocate(24);
     private long quicTx, quicRx, discardUntil = Long.MAX_VALUE;
     private long generation, lastRead, returnPing, nextCheck;
-    private long previousRx, lastBurst;
+    private long previousRx, lastBurst, nextSample, lastCheckRx;
+    private long requestedRx, duplicateBytes;
+    private boolean drainingQuic;
+    private Channel early;
     private int largeReads, skipPadding;
-    private volatile long switches;
+    private volatile long resumptions;
     private volatile boolean tcp, recovering;
-    private boolean returning, quicClosed;
+    private boolean returning, quicClosed, preparing;
     private int backoff;
     private Channel socket, attempt;
     private ScheduledFuture<?> timer, deadline, retry, returnTimeout;
@@ -103,25 +109,35 @@ final class TcpGameRoute implements QuicChannel.Route {
             listener.sessions.put(ByteBuffer.wrap(fingerprint()), this);
             if (listener.closed) game.close();
         } else {
-            timer = game.eventLoop().scheduleWithFixedDelay(this::check, 1, 1, TimeUnit.SECONDS);
+            nextSample = TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) + 1000;
+            timer = game.eventLoop().scheduleWithFixedDelay(this::check, 250, 250, TimeUnit.MILLISECONDS);
         }
     }
 
     private static long seconds() { return TimeUnit.NANOSECONDS.toSeconds(System.nanoTime()); }
 
     private void check() {
-        if (!game.isOpen() || returning || recovering || attempt != null) return;
-        long now = seconds();
+        if (!game.isOpen() || returning || recovering || preparing || attempt != null) return;
+        long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+        long now = TimeUnit.MILLISECONDS.toSeconds(millis);
         if (tcp && socket != null && game.config().isAutoRead() && now - lastRead >= 19) {
             failed(socket, true);
             return;
         }
+        // Regular quality decisions still use whole seconds. Only check more frequently
+        // when no application bytes have arrived since the previous sample.
+        boolean progressed = quicRx != lastCheckRx;
+        lastCheckRx = quicRx;
+        if (millis < nextSample && (tcp || progressed)) return;
         QuicStats stats = game.pathStats();
         if (quicClosed || stats == null) return;
+        boolean outage = stats.recovering() || quality.stalled(millis, stats.udpBytesReceived(),
+                stats.udpBytesSent(), stats.rttMicros());
+        if (millis < nextSample && (!outage || quality.outage())) return;
+        nextSample = millis + 1000;
         quality.delivery(quicRx - previousRx, largeReads);
         previousRx = quicRx;
         largeReads = 0;
-        boolean outage = stats.recovering() || quality.stalled(stats.udpBytesReceived(), stats.udpBytesSent());
         sample(now, outage, stats.rttMicros(), stats.minRttMicros(),
                 stats.sentPackets(), stats.lostPackets(), stats.queuedBytes());
     }
@@ -143,18 +159,43 @@ final class TcpGameRoute implements QuicChannel.Route {
 
     int probeBytes() { return quality.probeBytes(); }
 
+    boolean urgent() { return recovering || quality.outage(); }
+
     // No TCP traffic on a healthy QUIC session. A probe cannot move the cursor.
     private void probe() {
-        if (dial == null || attempt != null || !game.isOpen() || (tcp && !recovering)) return;
+        if (dial == null || preparing || attempt != null || !game.isOpen() || (tcp && !recovering)) return;
+        // First-use JSSE setup and key parsing can otherwise block the very event loop
+        // that must keep delivering QUIC game packets while the probe is in flight.
+        preparing = true;
+        CompletableFuture.supplyAsync(() -> {
+            try {
+                return identity.tls(false, peer);
+            } catch (GeneralSecurityException | IOException error) {
+                throw new CompletionException(error);
+            }
+        }).whenCompleteAsync((ssl, error) -> {
+            preparing = false;
+            if (!game.isOpen()) return;
+            if (error != null) retry();
+            else connect(ssl);
+        }, game.eventLoop());
+    }
+
+    private void connect(SslHandler ssl) {
         try {
             Channel candidate = dial.clone(game.eventLoop()).option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 2000)
                     .handler(new ChannelInitializer<Channel>() {
-                        @Override protected void initChannel(Channel ch) { TcpGameCandidate.dial(ch, TcpGameRoute.this); }
+                        @Override protected void initChannel(Channel ch) { TcpGameCandidate.dial(ch, TcpGameRoute.this, ssl); }
                     }).connect(target).channel();
             attempt = candidate;
             candidate.closeFuture().addListener(done -> {
                 if (attempt == candidate) {
                     attempt = null;
+                    if (drainingQuic) {
+                        early = null;
+                        recovering = true;
+                        game.routeWritable(false);
+                    }
                     retry();
                 }
             });
@@ -169,26 +210,48 @@ final class TcpGameRoute implements QuicChannel.Route {
         backoff = Math.min(1000, backoff * 2);
     }
 
-    void begin(Channel candidate, long[] samples) {
-        if (candidate != attempt || !candidate.isActive() || !game.isOpen() || (!recovering && !quality.better(samples))) {
+    void begin(Channel candidate, long[] samples, long replayFrom) {
+        if (!recovering && quality.outage()) {
+            // The old path may have recovered during TCP setup. Do not switch on a stale alarm.
+            QuicStats stats = game.pathStats();
+            if (stats != null && !stats.recovering() && !quality.stalled(
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime()), stats.udpBytesReceived(),
+                    stats.udpBytesSent(), stats.rttMicros())) {
+                candidate.close();
+                return;
+            }
+        }
+        if (candidate != attempt || !candidate.isActive() || !game.isOpen()
+                || (replayFrom >= 0 && !history.contains(replayFrom)) || (!recovering && !quality.better(samples))) {
             candidate.close();
             return;
         }
         // From this point the other end may have committed. Retry only with a higher generation.
         if (!tcp) {
             discardUntil = Long.MAX_VALUE;
+            drainingQuic = true;
             tcp = true;
-            suspend();
+            recovering = quality.outage();
+            startDeadline();
+            if (replayFrom < 0) game.routeWritable(false);
         }
-        candidate.writeAndFlush(cursor(candidate, ++generation));
+        requestedRx = game.wireBytesReceived();
+        candidate.write(cursor(candidate, ++generation));
+        if (replayFrom >= 0) {
+            early = candidate;
+            replay(candidate, replayFrom);
+        }
+        candidate.flush();
+        if (early == candidate) game.routeWritable(candidate.isWritable());
     }
 
     private ByteBuf cursor(Channel channel, long number) {
         return channel.alloc().buffer(24).writeLong(number).writeLong(game.wireBytesReceived()).writeLong(quicTx);
     }
 
-    void attach(Channel candidate, long number, long offset, long watermark) {
+    void attach(Channel candidate, long number, long offset, long watermark, long replayFrom) {
         if (!game.isOpen() || !candidate.isActive() || !history.contains(offset) || watermark < 0
+                || (listener != null && replayFrom > game.wireBytesReceived())
                 || (dial == null ? number <= generation : candidate != attempt || number != generation)) {
             candidate.close();
             return;
@@ -196,22 +259,26 @@ final class TcpGameRoute implements QuicChannel.Route {
         Channel old = socket;
         socket = candidate;
         attempt = null;
+        early = null;
+        drainingQuic = false;
+        // The old path may have delivered more bytes since the replay cursor was sampled.
+        // Discard only that prefix, before advancing the cipher or the streaming decoder.
+        long start = listener == null ? requestedRx : replayFrom;
+        duplicateBytes = start < 0 ? 0 : game.wireBytesReceived() - start;
         generation = number;
         discardUntil = watermark;
         skipPadding = 0;
         control.clear();
         tcp = true;
+        if (recovering) resumptions++;
         recovering = false;
         if (deadline != null) deadline.cancel(false);
         if (old != null) old.close();
         if (listener != null) candidate.write(cursor(candidate, number));
-        ByteBuf missing = history.replay(candidate.alloc(), offset);
-        if (missing.isReadable()) write(candidate, missing);
-        else missing.release();
+        if (listener != null || replayFrom < 0) replay(candidate, offset);
         candidate.flush();
         lastRead = seconds();
         quality.switched(lastRead);
-        switches++;
         game.routeWritable(candidate.isWritable());
         KeelLog.info("Keel switched to TCP on " + game.remoteAddress());
     }
@@ -222,27 +289,44 @@ final class TcpGameRoute implements QuicChannel.Route {
             quicTx += bytes.readableBytes();
             return game.sendQuic(bytes.nioBuffer());
         }
-        if (socket == null || returning) return true;
-        Channel current = socket;
+        Channel current = socket == null ? early : socket;
+        if (current == null) return true;
         write(current, bytes.retainedDuplicate());
         current.flush();
         return !current.isWritable();
     }
 
+    private void replay(Channel target, long offset) {
+        ByteBuf missing = history.replay(target.alloc(), offset);
+        if (missing.isReadable()) write(target, missing);
+        else missing.release();
+    }
+
     private void write(Channel target, ByteBuf data) {
         target.write(data).addListener(done -> {
-            if (!done.isSuccess()) game.eventLoop().execute(() -> failed(target, true));
+            if (!done.isSuccess()) game.eventLoop().execute(() -> {
+                if (target == early) target.close();
+                else failed(target, true);
+            });
         });
     }
 
     void pressure(Channel source) {
-        if (socket == source && !returning) game.routeWritable(source.isWritable());
+        if (socket == source || early == source) game.routeWritable(source.isWritable());
+    }
+
+    private boolean skipDuplicates(ByteBuf bytes) {
+        int skip = (int) Math.min(duplicateBytes, bytes.readableBytes());
+        bytes.skipBytes(skip);
+        duplicateBytes -= skip;
+        return !bytes.isReadable();
     }
 
     void inbound(Channel source, ByteBuf data) {
         try {
-            if (source == socket && !returning && game.isOpen()) {
+            if (source == socket && game.isOpen()) {
                 lastRead = seconds();
+                if (skipDuplicates(data)) return;
                 if (data.isDirect() && data.nioBufferCount() == 1) {
                     game.receive(data);
                 } else {
@@ -264,9 +348,10 @@ final class TcpGameRoute implements QuicChannel.Route {
 
     @Override public void receive(ByteBuf bytes) throws IOException {
         while (bytes.isReadable()) {
-            if (!tcp) {
+            if (!tcp || drainingQuic) {
                 if (bytes.readableBytes() >= 900) largeReads++;
                 quicRx += bytes.readableBytes();
+                if (skipDuplicates(bytes)) return;
                 game.receive(bytes);
                 return;
             }
@@ -320,9 +405,12 @@ final class TcpGameRoute implements QuicChannel.Route {
         } else if (dial != null && command == PONG && returnPing != 0 && returnPing == value && !returning) {
             returnPing = 0;
             if (TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - value) > quality.returnLimit()) return;
-            control(RETURN, game.wireBytesReceived());
+            // Returning is optional. Prefer a quiet moment to a transfer in the middle of combat.
+            ConnectionMetrics metrics = ConnectionMetrics.of(game);
+            if (metrics != null && metrics.interacting(500)) return;
+            requestedRx = game.wireBytesReceived();
+            control(RETURN, requestedRx);
             returning = true;
-            game.routeWritable(false);
             returnTimeout = game.eventLoop().schedule(() -> {
                 if (returning) failed(socket, true);
             }, 3, TimeUnit.SECONDS);
@@ -337,6 +425,7 @@ final class TcpGameRoute implements QuicChannel.Route {
     private void resumeQuic(long offset) throws IOException {
         Channel previous = socket;
         socket = null;
+        duplicateBytes = dial == null ? 0 : game.wireBytesReceived() - requestedRx;
         if (returnTimeout != null) returnTimeout.cancel(false);
         // Do not send a FIN ahead of the QUIC confirmation.
         if (dial != null) previous.close();
@@ -367,14 +456,14 @@ final class TcpGameRoute implements QuicChannel.Route {
             source.config().setOption(ChannelOption.SO_LINGER, 0);
             source.pipeline().firstContext().close();
         }
-        suspend();
+        recovering = true;
+        game.routeWritable(false);
+        startDeadline();
         if (dial != null) probe();
     }
 
-    private void suspend() {
-        recovering = true;
+    private void startDeadline() {
         backoff = 250;
-        game.routeWritable(false);
         deadline = game.eventLoop().schedule((Runnable) game::close, grace, TimeUnit.SECONDS);
     }
 
@@ -402,7 +491,7 @@ final class TcpGameRoute implements QuicChannel.Route {
     @Override public boolean tcp() { return tcp; }
     @Override public boolean resumable() { return peer != null; }
     @Override public boolean recovering() { return recovering; }
-    @Override public long resumptions() { return switches; }
+    @Override public long resumptions() { return resumptions; }
     @Override public long received() { return wireRx; }
     @Override public long sent() { return wireTx; }
 

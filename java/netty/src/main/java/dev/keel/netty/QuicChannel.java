@@ -45,11 +45,13 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
     /** Optional transport extension. Legacy Netty keeps the original QUIC-only path. */
     public interface Routes {
         Route open(QuicChannel game) throws IOException;
+        default int capabilities() { return Route.CAPABILITY | Route.EARLY_REPLAY; }
         default void close() {}
     }
 
     public interface Route extends TcpStatus {
         int CAPABILITY = 1 << 20;
+        int EARLY_REPLAY = 1 << 21;
         byte[] fingerprint();
         void pin(byte[] peer);
         boolean tcp();
@@ -168,7 +170,8 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
             int deadline = server ? 10000 : settings.quicTimeoutMillis();
             timeout = loop.schedule(() -> fail(new IOException("Keel handshake timeout")), deadline,
                     TimeUnit.MILLISECONDS);
-            session = KeelSession.create(settings, server, true, routes == null ? 0 : Route.CAPABILITY);
+            session = KeelSession.create(settings, server, true,
+                    routes == null ? 0 : routes.capabilities());
             if (!server) {
                 connection = QuicConnection.connect(remote, settings.congestion(), deadline,
                         settings.resumeGraceSeconds(), this);
