@@ -297,7 +297,13 @@ public final class LegacyConfigScreen extends net.minecraft.client.gui.screen.Sc
         int space = width - width / 2 - 52;
         label(clip(editor.text(key.key), width / 2 - 5, false), x, y + 2,
                 editor.invalid(key) ? 0xff5555 : editor.changed(key) ? 0xffff55 : 0xffffff);
-        label(clip(editor.detail(key), width / 2 - 5, false), x, y + 13, 0xaaaaaa);
+        String detail = editor.detail(key);
+        //? if netty40 {
+        /*if (key == ConfigOption.BATCH) detail = editor.text("unsupported");
+        *///?} else if launchwrapper {
+        /*if (key == ConfigOption.BATCH) detail = "QUIC · " + editor.timing(key);
+        *///?}
+        label(clip(detail, width / 2 - 5, false), x, y + 13, 0xaaaaaa);
         List<String> choices = editor.choices(key);
         if (choices.isEmpty()) {
             input(input, y, space, value, editing == key, () -> { editing = key; selectAll = true; });

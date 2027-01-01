@@ -54,9 +54,9 @@ discard changes.
 
 | Timing | Effect |
 |---|---|
-| Immediate | Server chunk scheduling updates on the next scheduling pass. Editing server recording settings starts fresh captures or stops recording according to the automatic recording switch. |
-| Next connection | Local client settings and server negotiation settings apply to new connections. Existing streams keep their negotiated parameters. |
-| On restart | Server QUIC listener settings, shared congestion control, the TCP recovery deadline, terrain delta history and the public channel list keep their running values until restart. Hover over a pending option to see its running value. Restart the game for a LAN host. |
+| Immediate | Server chunk scheduling, small-write batching, server transport permissions and recording on either side update during play. See the transport limits below. |
+| Next connection | Client protocol selection and connection timing, compression and negotiated cache features apply to new sessions. |
+| On restart | Server port, congestion control, recovery deadlines, terrain delta history and the public channel list retain their running values. Enabling a server transport that was off at startup also requires a restart. Hover over a pending option to see its running value. Restart the game for a LAN host. |
 
 The server checks permissions again on save. If another operator saved first,
 reopen the screen to get the current values. After manual edits to the file,
@@ -113,7 +113,7 @@ server keep their existing length checks.
 | `connect.quicTimeoutMillis` | `1500` | Client deadline for QUIC plus Keel negotiation, 100–30000 ms. |
 | `network.congestion` | `bbr` | Outgoing controller for QUIC and Keel TCP. Select `bbr`, `cubic` or `newreno`. |
 | `quic.resumeGraceSeconds` | `15` | Local recovery deadline after a QUIC timeout or reset, 0–15 seconds. |
-| `network.batchSmallWrites` | `true` | Server only. Group small updates after the first chunk on QUIC (Netty 4.1 and later) and Keel TCP (Minecraft 1.16.5 and later). Set to `false` to remove the extra wait on new connections. |
+| `network.batchSmallWrites` | `true` | Server only. Group small updates after the first chunk on QUIC (Netty 4.1 and later) and Keel TCP (Minecraft 1.16.5 and later). Turning it off releases pending flushed updates and removes the extra wait on current and new connections. |
 
 **Auto** gives QUIC a head start. On Minecraft 1.17 and later, a session
 that started on QUIC can move to TCP during play if both peers negotiate
@@ -130,8 +130,20 @@ can still use vanilla TCP at login. For a vanilla-only connection use
 Files without `network.protocol` inherit the previous client choice from
 `quic.enabled` and `tcp.enabled`. Both on selects Auto, a single enabled
 transport selects that transport, and both off preserves vanilla-only mode.
-Saving records the client preference separately. The two server flags
-then affect only incoming connections.
+Saving records the client preference separately.
+
+**Server transport switches.** Turning off a transport in the editor immediately
+blocks new Keel logins on that transport. Existing logins finish negotiation.
+If one transport remains enabled, compatible Auto sessions try to move to it.
+Both peers must support server requests and have negotiated switching at login.
+Direct TCP logins, manual selections and older clients stay connected.
+Returning to QUIC needs the original QUIC path. Players keep their current
+transport if the alternate path fails its probe or both switches are off.
+Enabling both restores automatic selection on compatible sessions.
+
+This preserves recovery and keeps the UDP port bound. Vanilla TCP remains
+available. Restart with QUIC off to release its port. You can re-enable a
+transport that was active at startup without restarting.
 
 **Congestion control.** Each endpoint chooses its own outgoing algorithm.
 For example, the server controls chunk downloads. The client controls uploads.
@@ -236,6 +248,8 @@ To remove both kinds of snapshot, close the game and delete `.keel/terrain/`.
 
 **Packet recordings.** `trace.enabled=false` keeps automatic recording off.
 `trace.maxMegabytes=512` limits each file to 512 MiB (range 1–65536).
+Changing the limit updates each open file in place. Reaching or exceeding
+the limit stops that file. Raising the limit leaves stopped files closed.
 [Traces](measurement.md#packet-traces) contain private data and live in `keel/traces/`, outside the cache directory.
 
 ## Troubleshooting

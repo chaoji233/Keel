@@ -17,6 +17,8 @@ public final class ServerMetrics {
     private final Set<ConnectionMetrics> live = new HashSet<>();
     private final Map<String, long[]> closed = new TreeMap<>();
     private ConnectionMetrics.TraceSettings trace = ConnectionMetrics.autoTrace();
+    private volatile Boolean batching;
+    private volatile int allowed = QuicChannel.Route.AUTO;
 
     /** Attach before binding so even the first accepted socket inherits this server. */
     public void attach(ServerBootstrap tcp) {
@@ -48,6 +50,44 @@ public final class ServerMetrics {
         int count = 0;
         for (ConnectionMetrics metrics : live) if (metrics.tracing()) count++;
         return count;
+    }
+
+    // An edit may arrive between accepting a connection and installing its encoder.
+    boolean batching(boolean initial) {
+        Boolean current = batching;
+        return current == null ? initial : current;
+    }
+
+    public void setBatching(boolean enabled) {
+        List<ConnectionMetrics> connections;
+        synchronized (this) {
+            batching = enabled;
+            connections = new ArrayList<>(live);
+        }
+        for (ConnectionMetrics metrics : connections) metrics.updateBatching();
+    }
+
+    int allowed() { return allowed; }
+
+    void setProtocols(boolean quic, boolean tcp) {
+        int next = (quic ? QuicChannel.Route.ALLOW_QUIC : 0) | (tcp ? QuicChannel.Route.ALLOW_TCP : 0);
+        List<ConnectionMetrics> connections;
+        synchronized (this) {
+            if (allowed == next) return;
+            allowed = next;
+            connections = new ArrayList<>(live);
+        }
+        for (ConnectionMetrics metrics : connections) metrics.updateProtocols();
+    }
+
+    /** Keep command overrides and the current files when only the limit changes. */
+    void setTraceLimit(ConnectionMetrics.TraceSettings settings) {
+        List<ConnectionMetrics> connections;
+        synchronized (this) {
+            if (trace != null) trace = settings;
+            connections = new ArrayList<>(live);
+        }
+        for (ConnectionMetrics metrics : connections) metrics.updateTraceLimit(settings);
     }
 
     /** Called on the server thread. Never open or close files under the registry lock. */

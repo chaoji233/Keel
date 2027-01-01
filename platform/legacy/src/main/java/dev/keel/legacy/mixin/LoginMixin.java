@@ -27,8 +27,11 @@ abstract class LoginMixin {
     @Inject(method = {"func_147326_c", "method_14384"}, at = @At("HEAD"), cancellable = true)
     private void keel$negotiate(CallbackInfo ci) {
         if (keel$channel == null) keel$channel = LegacyNetwork.loginChannel(this);
-        if (keel$channel instanceof LocalChannel || !TcpLogin.enabled(keel$channel, LegacyNetwork.settings())) return;
-        if (keel$query == null) keel$query = TcpLogin.query(keel$channel, LegacyNetwork.settings());
+        if (keel$query == null) {
+            dev.keel.core.config.KeelConfig config = LegacyNetwork.settings();
+            if (keel$channel instanceof LocalChannel || !TcpLogin.enabled(keel$channel, config)) return;
+            keel$query = TcpLogin.query(keel$channel, config);
+        }
         if (!keel$query.isDone()) ci.cancel();
     }
 

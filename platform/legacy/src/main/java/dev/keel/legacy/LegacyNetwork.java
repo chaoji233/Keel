@@ -66,11 +66,9 @@ public final class LegacyNetwork {
     public static KeelConfig clientSettings() { return store == null ? KeelConfig.DEFAULTS : store.saved(); }
 
     static ConfigService service(Object server) {
-        return new ConfigService(store, () -> {
+        return new ConfigService(store, edits -> {
             traces = new ConnectionMetrics.TraceSettings(traces.directory(), (long) settings().traceMaxMegabytes() << 20);
-            ConnectionMetrics.TraceSettings recording = settings().traceEnabled() ? traces : null;
-            ConnectionMetrics.setAutoTrace(recording);
-            if (server != null) metrics(server).setTrace(recording);
+            ConnectionMetrics.applySettings(edits, settings(), traces, server == null ? null : metrics(server));
         });
     }
 
@@ -137,10 +135,10 @@ public final class LegacyNetwork {
         ServerMetrics metrics = metrics(listener);
         metrics.attach(tcp);
         ChannelFuture bound = tcp.bind().syncUninterruptibly();
-        KeelConfig settings = settings();
+        KeelConfig settings = store == null ? settings() : store.startup();
         // Forge TCP and Keel TCP accept on the same listener. Share one history so
         // deltas also work on the LaunchWrapper builds (1.7.10 / 1.12.2).
-        if (settings != null && settings.tcpEnabled() && settings.chunkCacheEnabled() && settings.chunkDeltas()) {
+        if (settings.tcpEnabled() && settings.deltaHistoryEnabled()) {
             new TerrainHistory().attach(bound.channel());
         }
         if (settings == null || !settings.quicEnabled() || !NativeLibrary.isAvailable()

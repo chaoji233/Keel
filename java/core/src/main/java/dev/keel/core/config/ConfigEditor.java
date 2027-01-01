@@ -115,7 +115,7 @@ public final class ConfigEditor {
                 continue;
             }
             String keywords = text(key.key) + " " + key.key + " " + text(name);
-            if (key == ConfigOption.BATCH) keywords += " quic.batchSmallWrites tcp";
+            if (key == ConfigOption.BATCH) keywords += " quic.batchSmallWrites Keel TCP 合并小数据包";
             if (key == ConfigOption.CONGESTION) {
                 keywords += " quic.congestion tcp " + String.join(" ", choices(key));
             }
@@ -205,6 +205,7 @@ public final class ConfigEditor {
     }
 
     private Apply apply(ConfigOption option) {
+        if (option.group == ConfigOption.Group.RECORDING) return Apply.LIVE;
         return scope == Side.CLIENT || option.side == Side.CLIENT ? Apply.CONNECT : option.serverApply;
     }
 
@@ -212,7 +213,8 @@ public final class ConfigEditor {
 
     public String detail(ConfigOption key) {
         String timing = timing(key);
-        if (key == ConfigOption.CONGESTION || key == ConfigOption.BATCH) return "QUIC + TCP · " + timing;
+        if (key == ConfigOption.BATCH) return "QUIC + Keel TCP · " + timing;
+        if (key == ConfigOption.CONGESTION) return "QUIC + TCP · " + timing;
         if (pending(key) || invalid(key)) return timing;
         String protocol = value(ConfigOption.PROTOCOL);
         // Keep dependent values editable so users can prepare changes before enabling a transport.

@@ -19,7 +19,7 @@ class ConfigEditorTest {
     private final AtomicInteger recordings = new AtomicInteger();
 
     private ConfigService service(String name) throws IOException {
-        return new ConfigService(new ConfigStore(directory.resolve(name)), recordings::incrementAndGet);
+        return new ConfigService(new ConfigStore(directory.resolve(name)), edits -> recordings.incrementAndGet());
     }
 
     private ConfigEditor open(ConfigService local, boolean integrated, ConfigMessage remote) {
@@ -69,11 +69,62 @@ class ConfigEditorTest {
         assertTrue(editor.detail(WINDOW).contains("4 MiB"));
     }
 
+    @Test void liveEditsKeepTheirScopeAndProtocolPausesCanBeReversed() throws IOException {
+        ConfigService local = service("client");
+        ConfigStore store = new ConfigStore(directory.resolve("server"));
+        AtomicReference<java.util.Set<ConfigOption>> changed = new AtomicReference<>();
+        ConfigService server = new ConfigService(store, changed::set);
+        ConfigEditor editor = open(local, false, server.open(2));
+        assertTrue(editor.detail(BATCH).contains("Keel TCP"));
+        assertTrue(editor.timing(BATCH).endsWith(".live"));
+        assertTrue(editor.timing(QUIC).endsWith(".live"));
+        editor.edit(BATCH, "false");
+        editor.edit(QUIC, "false");
+        editor.edit(TCP, "false");
+        editor.submit(request -> editor.receive(server.receive(request, 2)));
+        assertTrue(editor.status().endsWith(".saved"));
+        assertTrue(changed.get().contains(BATCH));
+        assertFalse(store.server().batchSmallWrites());
+        assertFalse(store.server().quicEnabled());
+        assertFalse(store.server().tcpEnabled());
+        editor.edit(QUIC, "true");
+        editor.edit(TCP, "true");
+        editor.submit(request -> editor.receive(server.receive(request, 2)));
+        assertTrue(store.server().quicEnabled());
+        assertTrue(store.server().tcpEnabled());
+        assertTrue(editor.select(CLIENT));
+        assertTrue(editor.timing(TRACE).endsWith(".live"));
+        assertTrue(editor.timing(TRACE_LIMIT).endsWith(".live"));
+        editor.edit(TRACE, "true");
+        editor.submit(request -> fail("Client recording belongs to this machine"));
+        assertTrue(editor.status().endsWith(".saved"));
+        assertEquals(1, recordings.get());
+        assertFalse(store.server().traceEnabled());
+    }
+
+    @Test void enablingAnUninitializedProtocolRemainsPendingUntilRestart() throws IOException {
+        Path file = directory.resolve("server");
+        java.nio.file.Files.write(file, java.util.Arrays.asList("quic.enabled=false", "tcp.enabled=false"));
+        ConfigStore store = new ConfigStore(file);
+        ConfigService service = new ConfigService(store, edits -> {});
+        ConfigEditor host = open(service, true, null);
+        host.edit(QUIC, "true");
+        host.edit(TCP, "true");
+        host.submit(request -> fail());
+        assertTrue(host.pending(QUIC));
+        assertTrue(host.pending(TCP));
+        assertFalse(store.server().quicEnabled());
+        assertFalse(store.server().tcpEnabled());
+        ConfigStore restarted = new ConfigStore(file);
+        assertTrue(restarted.server().quicEnabled());
+        assertTrue(restarted.server().tcpEnabled());
+    }
+
     @Test void clientProtocolMigratesWithoutChangingTheLanListener() throws IOException {
         Path file = directory.resolve("migrate.properties");
         java.nio.file.Files.write(file, java.util.Arrays.asList("quic.enabled=false", "tcp.enabled=true"));
         ConfigStore store = new ConfigStore(file);
-        ConfigService service = new ConfigService(store, () -> fail("No recording changes"));
+        ConfigService service = new ConfigService(store, edits -> fail("No recording changes"));
         ConfigEditor editor = open(service, false, null);
         assertEquals("tcp", editor.value(PROTOCOL));
         assertTrue(store.saved().clientTcpEnabled());
@@ -98,7 +149,7 @@ class ConfigEditorTest {
 
     @Test void tcpRecoveryKeepsExistingWireIdsAndUsesTheListenerSnapshot() throws IOException {
         ConfigStore store = new ConfigStore(directory.resolve("server"));
-        ConfigService server = new ConfigService(store, () -> fail("Unexpected trace change"));
+        ConfigService server = new ConfigService(store, edits -> fail("Unexpected trace change"));
         ConfigEditor editor = open(service("client"), false, server.open(4));
         assertEquals(26, TRACE_LIMIT.ordinal());
         assertEquals(27, TCP_GRACE.ordinal());

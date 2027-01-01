@@ -89,11 +89,11 @@
   "keel.config.protocol.quic": "QUIC",
   "keel.config.protocol.vanilla": "Vanilla TCP",
   "keel.config.quic.enabled": "Allow QUIC on server",
-  "keel.config.quic.enabled.help": "Listen for incoming QUIC connections on the configured UDP port.",
+  "keel.config.quic.enabled.help": "Turning this off blocks new QUIC logins and keeps the UDP port bound. Compatible players try Keel TCP if enabled. Enabling QUIC requires a restart if it was off at startup.",
   "keel.config.quic.port": "QUIC port",
   "keel.config.quic.port.help": "Zero follows the game port. Set the same custom UDP port on both sides.",
   "keel.config.tcp.enabled": "Allow Keel TCP on server",
-  "keel.config.tcp.enabled.help": "Negotiate stream compression at login. Vanilla TCP stays available when off.",
+  "keel.config.tcp.enabled.help": "Turning this off stops new Keel TCP negotiations. Vanilla TCP stays available. Compatible players try to return to QUIC if enabled. Enabling Keel TCP requires a restart if it was off at startup.",
   "keel.config.network.congestion": "Congestion control",
   "keel.config.network.congestion.help": "Controls sending on QUIC and Keel TCP. Try BBR on lossy links or CUBIC on stable links. NewReno uses Reno on TCP. TCP keeps the system setting without Linux native transport support.",
   "keel.config.controller.bbr": "BBR (default)",
@@ -107,7 +107,8 @@
   "keel.config.quic.resumeGraceSeconds": "QUIC recovery (s)",
   "keel.config.quic.resumeGraceSeconds.help": "Keep the session after an interruption. Zero disables recovery and replay storage.",
   "keel.config.network.batchSmallWrites": "Batch small writes",
-  "keel.config.network.batchSmallWrites.help": "Briefly group small updates after the first chunk to reduce QUIC and Keel TCP overhead.",
+  "keel.config.network.batchSmallWrites.help": "After the first chunk, group small updates to reduce network overhead. Some updates may arrive slightly later. Interactions and knockback take priority. Vanilla TCP is unaffected.",
+  "keel.config.unsupported": "Unavailable in this version",
   "keel.config.connect.tcpDelayMillis": "QUIC head start (ms)",
   "keel.config.connect.tcpDelayMillis.help": "Give QUIC a head start. Zero starts TCP and QUIC together.",
   "keel.config.connect.quicTimeoutMillis": "QUIC timeout (ms)",
@@ -147,7 +148,7 @@
   "keel.config.payloadCache.channels": "Public channels",
   "keel.config.payloadCache.channels.help": "Allow up to 64 public channels with identical data for all players. Separate IDs like example:tags with commas. Enable play compression and match IDs on both ends. Leave empty to disable. Never include private or multiplexed channels.",
   "keel.config.trace.enabled": "Record packets",
-  "keel.config.trace.enabled.help": "Recordings may contain private data. Server edits affect current and new connections. Client edits apply on reconnect.",
+  "keel.config.trace.enabled.help": "Start or stop recording current connections and apply the same setting to new ones. Recordings may contain private data.",
   "keel.config.trace.maxMegabytes": "File limit (MiB)",
-  "keel.config.trace.maxMegabytes.help": "Stop at this size. Changing server recording settings restarts or stops captures according to the automatic recording switch."
+  "keel.config.trace.maxMegabytes.help": "Apply the limit to the current file. Recording stops when the limit is reached. Raising it does not restart a stopped recording."
 }

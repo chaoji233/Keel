@@ -85,7 +85,7 @@ abstract class ServerConnectionListenerMixin implements TerrainSource {
             target = "Lio/netty/bootstrap/ServerBootstrap;bind()Lio/netty/channel/ChannelFuture;", remap = false))
     private ChannelFuture keel$bindQuic(ServerBootstrap tcp) {
         keel$metrics.attach(tcp);
-        var config = KeelMod.config();
+        var config = KeelMod.store() == null ? KeelMod.config() : KeelMod.store().startup();
         var gameInitializer = tcp.config().childHandler();
         var routes = TcpGameChannel.listen(tcp, config);
         ChannelFuture bound = tcp.bind().syncUninterruptibly();

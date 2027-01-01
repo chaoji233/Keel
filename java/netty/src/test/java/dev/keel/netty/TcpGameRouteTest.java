@@ -10,12 +10,15 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
+import io.netty.handler.codec.protobuf.ProtobufVarint32FrameDecoder;
+import io.netty.handler.codec.protobuf.ProtobufVarint32LengthFieldPrepender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -108,11 +111,15 @@ class TcpGameRouteTest {
     }
 
     @Test void encryptedRoundTripAcrossBothCarriersKeepsOneGameInitializer() throws Exception {
-        roundTrip(true);
+        roundTrip(true, false);
     }
 
     @Test void switchingStillWorksWithTheOriginalProbeFormat() throws Exception {
-        roundTrip(false);
+        roundTrip(false, false);
+    }
+
+    @Test void serverEditsMoveEncryptedGameTrafficInBothDirectionsWithoutRelogging() throws Exception {
+        roundTrip(true, true);
     }
 
     private static void streamDuringSwitch(QuicChannel game, BlockingQueue<byte[]> responses,
@@ -137,11 +144,12 @@ class TcpGameRouteTest {
         assertArrayEquals(expected.toByteArray(), actual.toByteArray());
     }
 
-    private static void roundTrip(boolean earlyReplay) throws Exception {
+    private static void roundTrip(boolean earlyReplay, boolean policy) throws Exception {
         assertTrue(NativeLibrary.load(NativeLibrary.defaultCacheDir()));
         InetAddress host = InetAddress.getByName("127.0.0.1");
         NioEventLoopGroup loops = new NioEventLoopGroup(3);
         AtomicInteger logins = new AtomicInteger();
+        ServerMetrics owner = new ServerMetrics();
         BlockingQueue<QuicChannel> peers = new LinkedBlockingQueue<>();
         BlockingQueue<byte[]> responses = new LinkedBlockingQueue<>();
         KeelConfig config = KeelConfig.DEFAULTS.with(Collections.singletonMap(ConfigOption.DELAY, "3000"));
@@ -150,6 +158,11 @@ class TcpGameRouteTest {
                 logins.incrementAndGet();
                 QuicChannel game = (QuicChannel) channel;
                 ConnectionMetrics.install(game, game.serverSide());
+                if (policy || !earlyReplay) {
+                    game.pipeline().addLast("splitter", new ProtobufVarint32FrameDecoder());
+                    game.pipeline().addLast("prepender", new ProtobufVarint32LengthFieldPrepender());
+                    TrafficFeed.install(game, game.serverSide());
+                }
                 if (game.serverSide()) peers.add(game);
                 game.pipeline().addLast(new SimpleChannelInboundHandler<ByteBuf>() {
                     @Override protected void channelRead0(ChannelHandlerContext ctx, ByteBuf bytes) {
@@ -161,6 +174,16 @@ class TcpGameRouteTest {
         };
         ServerBootstrap tcp = new ServerBootstrap().group(loops).channel(NioServerSocketChannel.class).childHandler(init);
         QuicChannel.Routes listener = TcpGameChannel.listen(tcp, config);
+        AtomicInteger attempts = new AtomicInteger();
+        if (policy) {
+            ChannelHandler accept = tcp.config().childHandler();
+            tcp.childHandler(new ChannelInitializer<Channel>() {
+                @Override protected void initChannel(Channel socket) {
+                    if (attempts.incrementAndGet() == 1) socket.pipeline().addLast(accept);
+                    else socket.close();
+                }
+            });
+        }
         QuicChannel.Routes routes = earlyReplay ? listener : new QuicChannel.Routes() {
             @Override public int capabilities() { return QuicChannel.Route.CAPABILITY; }
             @Override public QuicChannel.Route open(QuicChannel game) throws java.io.IOException {
@@ -171,7 +194,7 @@ class TcpGameRouteTest {
         Channel listen = tcp.bind(host, 0).sync().channel();
         int port = ((InetSocketAddress) listen.localAddress()).getPort();
         try (QuicServer server = QuicServer.bind(host, 0, "bbr",
-                QuicChannel.acceptor(loops, new InetSocketAddress(host, 0), init, () -> config, null, routes))) {
+                QuicChannel.acceptor(loops, new InetSocketAddress(host, 0), init, () -> config, owner, routes))) {
             KeelConfig client = config.with(Collections.singletonMap(ConfigOption.PORT, Integer.toString(server.port())));
             Bootstrap dial = new Bootstrap().group(loops).channel(NioSocketChannel.class).handler(init);
             QuicChannel game = (QuicChannel) FallbackConnector.connectGame(dial, host, port, client).sync().channel();
@@ -183,6 +206,8 @@ class TcpGameRouteTest {
                 await(() -> route.resumable() && peer.route().resumable());
                 assertEquals(earlyReplay, game.supports(QuicChannel.Route.EARLY_REPLAY));
                 assertEquals(earlyReplay, peer.supports(QuicChannel.Route.EARLY_REPLAY));
+                assertEquals(earlyReplay, game.supports(QuicChannel.Route.SERVER_POLICY));
+                assertEquals(earlyReplay, peer.supports(QuicChannel.Route.SERVER_POLICY));
                 peer.eventLoop().submit(() -> ConnectionMetrics.of(peer)
                         .packetSent("level_chunk_with_light", Unpooled.EMPTY_BUFFER, 0, 0)).sync();
                 for (QuicChannel end : new QuicChannel[]{game, peer}) {
@@ -195,10 +220,13 @@ class TcpGameRouteTest {
                 ConnectionMetrics metrics = ConnectionMetrics.of(game);
                 Random random = new Random(311);
                 long now = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime());
+                if (!earlyReplay || policy) owner.setProtocols(false, false);
                 for (int phase = 0; phase < 3; phase++) {
                     if (phase == 1) {
                         assertEquals(0, route.sent());
-                        game.eventLoop().submit(() -> {
+                        if (policy) ConnectionMetrics.applySettings(Collections.singleton(ConfigOption.QUIC),
+                                config.with(Collections.singletonMap(ConfigOption.QUIC, "false")), null, owner);
+                        else game.eventLoop().submit(() -> {
                             for (int i = 0; i < 5; i++) route.sample(now + i, false, 400000, 15000, 20, 0, 0);
                         }).sync();
                         streamDuringSwitch(game, responses, random, () -> game.usingTcp() && peer.usingTcp());
@@ -206,10 +234,24 @@ class TcpGameRouteTest {
                         assertEquals(0, route.resumptions());
                         assertTrue(route.sent() > 0 && route.received() > 0);
                     } else if (phase == 2) {
-                        game.eventLoop().submit(() -> {
-                            for (int i = 0; i < 10; i++) route.sample(now + 180 + i, false, 10000, 10000, 40, 0, 0);
-                        }).sync();
-                        streamDuringSwitch(game, responses, random, () -> !game.usingTcp() && !peer.usingTcp());
+                        if (policy) ConnectionMetrics.applySettings(Collections.singleton(ConfigOption.TCP),
+                                config.with(Collections.singletonMap(ConfigOption.TCP, "false")), null, owner);
+                        // Continue the simulated clock if a busy event loop delays the
+                        // first ping past the RTT limit or the old QUIC tail is still draining.
+                        AtomicInteger second = new AtomicInteger(180);
+                        java.util.concurrent.ScheduledFuture<?> samples = policy ? null
+                                : game.eventLoop().scheduleWithFixedDelay(() -> {
+                                    if (!game.usingTcp()) return;
+                                    int start = second.getAndAdd(31);
+                                    for (int i = 0; i < 10; i++) {
+                                        route.sample(now + start + i, false, 10000, 10000, 40, 0, 0);
+                                    }
+                                }, 0, 100, TimeUnit.MILLISECONDS);
+                        try {
+                            streamDuringSwitch(game, responses, random, () -> !game.usingTcp() && !peer.usingTcp());
+                        } finally {
+                            if (samples != null) samples.cancel(false);
+                        }
                     }
                     assertEquals(phase == 1 ? "Keel TCP" : "QUIC", metrics.transport());
                     for (int i = 0; i < 5; i++) {
@@ -218,6 +260,12 @@ class TcpGameRouteTest {
                         game.writeAndFlush(Unpooled.wrappedBuffer(data)).get(3, TimeUnit.SECONDS);
                         assertArrayEquals(data, responses.poll(3, TimeUnit.SECONDS));
                     }
+                }
+                if (policy) {
+                    // A server request cannot strand the player when TCP is unavailable.
+                    owner.setProtocols(false, true);
+                    await(() -> attempts.get() == 2);
+                    streamDuringSwitch(game, responses, random, () -> !game.usingTcp() && !peer.usingTcp());
                 }
                 assertEquals(2, logins.get());
             } finally {

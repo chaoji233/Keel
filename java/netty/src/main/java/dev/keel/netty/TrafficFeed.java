@@ -30,7 +30,18 @@ public final class TrafficFeed extends SimpleChannelInboundHandler<ByteBuf> {
     static void install(Channel channel, boolean server, String after) {
         if (KeelSession.supports(channel, NativeSession.CAPABILITY_SERVER_TRAFFIC)) {
             channel.pipeline().addAfter(after, "keel_traffic", new TrafficFeed(server));
+            // A save may have raced the hello. Never send an extension to an older peer.
+            ServerMetrics owner = server ? ServerMetrics.of(channel) : null;
+            if (owner != null && owner.allowed() != QuicChannel.Route.AUTO) sendPolicy(channel, owner.allowed());
         }
+    }
+
+    /** A one-byte server record is independent of HUD subscription. */
+    static void sendPolicy(Channel channel, int allowed) {
+        if (!KeelSession.supports(channel, QuicChannel.Route.CAPABILITY | QuicChannel.Route.SERVER_POLICY)
+                || channel.pipeline().get(TrafficFeed.class) == null) return;
+        ByteBuf frame = frame(channel, 1);
+        if (frame != null) send(channel, frame.writeByte(allowed));
     }
 
     /** Called on the client thread. Changing HUD visibility sends a single toggle. */
@@ -96,6 +107,11 @@ public final class TrafficFeed extends SimpleChannelInboundHandler<ByteBuf> {
         in.skipBytes(5);
         if (server && in.readableBytes() == 1 && in.getUnsignedByte(in.readerIndex()) <= 1) {
             subscribed = in.readBoolean();
+        } else if (!server && in.readableBytes() == 1 && ctx.channel() instanceof QuicChannel
+                && KeelSession.supports(ctx.channel(), QuicChannel.Route.CAPABILITY | QuicChannel.Route.SERVER_POLICY)) {
+            int allowed = in.readUnsignedByte();
+            if (allowed > QuicChannel.Route.AUTO) throw new CorruptedFrameException("Invalid transport policy");
+            ((QuicChannel) ctx.channel()).route().policy(allowed);
         } else if (!server && !in.isReadable()) {
             latest = null;
         } else if (!server && in.readableBytes() == SIZE) {

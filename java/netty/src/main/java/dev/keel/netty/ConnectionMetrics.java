@@ -1,6 +1,7 @@
 package dev.keel.netty;
 
 import dev.keel.core.chunk.BatchFeedback;
+import dev.keel.core.config.ConfigOption;
 import dev.keel.core.config.KeelConfig;
 import dev.keel.core.log.KeelLog;
 import dev.keel.core.nativeio.NativeSession;
@@ -27,10 +28,13 @@ import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Traffic counters of one remote Minecraft connection, optionally recording a trace.
@@ -50,6 +54,7 @@ public final class ConnectionMetrics {
     private static final AttributeKey<ConnectionMetrics> KEY = NettyTransport.key("keel:metrics");
     private static final AtomicInteger TRACE_SEQUENCE = new AtomicInteger();
     private static volatile TraceSettings autoTrace;
+    private static final Set<ConnectionMetrics> CLIENTS = ConcurrentHashMap.newKeySet();
     /** Per-type totals of closed connections on each side. */
     private static final Map<String, long[]> CLOSED_CLIENT = new TreeMap<>();
     private static final Map<String, long[]> CLOSED_SERVER = new TreeMap<>();
@@ -75,7 +80,9 @@ public final class ConnectionMetrics {
     private int originalTileBytes;
     private long nextPressureSample;
     private volatile long lastInteraction;
-    private BurstPriority burstPriority;
+    private BurstTimer burstTimer;
+    private Consumer<BurstTimer> installTimer;
+    private Runnable drainBurst;
     private volatile long tcpQueryNanos;
     private volatile String tcpFallback;
     private volatile boolean extensionEncryption;
@@ -90,7 +97,6 @@ public final class ConnectionMetrics {
     private ConnectionMetrics(Channel channel, boolean server, boolean compare) {
         this.channel = channel;
         this.server = server;
-        if (channel instanceof QuicChannel) burstPriority = ((QuicChannel) channel).burstPriority();
         owner = server ? ServerMetrics.of(channel) : null;
         payloads = server ? new ConcurrentHashMap<>() : java.util.Collections.emptyMap();
         network = server ? null : new NetworkTraffic(channel.remoteAddress());
@@ -135,7 +141,12 @@ public final class ConnectionMetrics {
         ConnectionMetrics metrics = new ConnectionMetrics(channel, server, !server || serverTraffic);
         channel.attr(KEY).set(metrics);
         channel.pipeline().addFirst(HANDLER_NAME, metrics.new Handler());
+        if (!server) {
+            CLIENTS.add(metrics);
+            channel.closeFuture().addListener(ignored -> CLIENTS.remove(metrics));
+        }
         TraceSettings auto = metrics.owner == null ? autoTrace : metrics.owner.opened(metrics);
+        if (server && channel instanceof QuicChannel) ((QuicChannel) channel).registerBatching(metrics);
         if (auto != null) {
             metrics.startTrace(auto);
         }
@@ -157,12 +168,65 @@ public final class ConnectionMetrics {
         return autoTrace;
     }
 
-    void burstPriority(BurstPriority priority) { burstPriority = priority; }
+    /** Called after a successful GUI save. A limit-only edit never opens another file. */
+    public static void applySettings(Set<ConfigOption> edits, KeelConfig config, TraceSettings settings,
+                                     ServerMetrics server) {
+        if (server != null && edits.contains(ConfigOption.BATCH)) server.setBatching(config.batchSmallWrites());
+        if (server != null && (edits.contains(ConfigOption.QUIC) || edits.contains(ConfigOption.TCP))) {
+            server.setProtocols(config.quicEnabled(), config.tcpEnabled());
+        }
+        boolean toggle = edits.contains(ConfigOption.TRACE);
+        if (!toggle && !edits.contains(ConfigOption.TRACE_LIMIT)) return;
+        TraceSettings recording = config.traceEnabled() ? settings : null;
+        setAutoTrace(recording);
+        for (ConnectionMetrics client : CLIENTS) {
+            if (!toggle) client.updateTraceLimit(settings);
+            else if (recording == null) client.stopTrace();
+            else client.startTrace(recording);
+        }
+        if (server != null) {
+            if (toggle) server.setTrace(recording);
+            else server.setTraceLimit(settings);
+        }
+    }
+
+    void registerBatching(boolean initial, Runnable drain, Consumer<BurstTimer> install) {
+        if (!server) return;
+        drainBurst = drain;
+        installTimer = install;
+        setBatching(owner == null ? initial : owner.batching(initial));
+    }
+
+    void unregisterBatching() {
+        if (burstTimer != null) burstTimer.cancel();
+        burstTimer = null;
+        drainBurst = null;
+        installTimer = null;
+    }
+
+    void updateProtocols() {
+        if (route() != null) onEventLoop(() -> TrafficFeed.sendPolicy(channel, owner.allowed()));
+    }
+
+    void updateBatching() {
+        onEventLoop(() -> {
+            if (channel.isOpen() && installTimer != null) setBatching(owner.batching(false));
+        });
+    }
+
+    private void setBatching(boolean enabled) {
+        if (enabled == (burstTimer != null)) return;
+        BurstTimer previous = burstTimer;
+        burstTimer = enabled ? new BurstTimer(channel, drainBurst) : null;
+        installTimer.accept(burstTimer);
+        // Detach before draining. QUIC re-enters doWrite synchronously.
+        if (previous != null) previous.close();
+    }
 
     /** Called by the packet encoder hook after a packet was serialized. Event loop only. */
     public void packetSent(String type, ByteBuf buf, int index, int length) {
-        if (burstPriority != null) {
-            burstPriority.observe(type, buf, index, length);
+        if (burstTimer != null) {
+            burstTimer.priority.observe(type, buf, index, length);
         } else if (!server && route() != null && route().tcp()) {
             observeInteraction(type);
         }
@@ -295,13 +359,24 @@ public final class ConnectionMetrics {
         if (trace != null) {
             try {
                 trace.packet(sent, type, buf, index, length);
-                if (trace.bytesWritten() > traceSettings.maxBytes) {
-                    KeelLog.warn("Trace size limit reached for " + channel.remoteAddress());
-                    closeTrace();
-                }
+                checkTraceLimit();
             } catch (IOException e) {
                 traceFailed(e);
             }
+        }
+    }
+
+    void updateTraceLimit(TraceSettings settings) {
+        onEventLoop(() -> {
+            traceSettings = settings;
+            checkTraceLimit();
+        });
+    }
+
+    private void checkTraceLimit() {
+        if (trace != null && trace.bytesWritten() >= traceSettings.maxBytes) {
+            KeelLog.warn("Trace size limit reached for " + channel.remoteAddress());
+            closeTrace();
         }
     }
 
@@ -515,7 +590,12 @@ public final class ConnectionMetrics {
         if (channel.eventLoop().inEventLoop()) {
             task.run();
         } else {
-            channel.eventLoop().execute(task);
+            try {
+                channel.eventLoop().execute(task);
+            } catch (RejectedExecutionException shuttingDown) {
+                // A channel can disappear between the registry snapshot and dispatch.
+                if (!channel.eventLoop().isShuttingDown()) throw shuttingDown;
+            }
         }
     }
 
@@ -535,6 +615,7 @@ public final class ConnectionMetrics {
             if (trace != null) {
                 try {
                     trace.readComplete();
+                    checkTraceLimit();
                 } catch (IOException e) {
                     traceFailed(e);
                 }
@@ -556,6 +637,7 @@ public final class ConnectionMetrics {
             if (trace != null) {
                 try {
                     trace.flush();
+                    checkTraceLimit();
                 } catch (IOException e) {
                     traceFailed(e);
                 }

@@ -231,6 +231,7 @@ codec       := algorithm:u8 | level:i8 | window_log:u8
   Bit 19 (`0x80000`) enables [TCP recovery](#tcp-recovery) on Minecraft 1.17 and later.
   Bit 20 (`0x100000`) enables [transport switching](#transport-switching) on modern QUIC sessions.
   Bit 21 (`0x200000`) permits early replay with bit 20.
+  Bit 22 (`0x400000`) enables server transport requests with bits 10 and 20.
   Ignore unknown bits and `ext`.
 
 ## Frames
@@ -671,6 +672,12 @@ when the HUD opens (1) or closes (0). This controls interest only. Each second
 the server checks the player's entry in its OP list and sends the first snapshot to a subscribed
 operator, then one every five samples. An empty clientbound body clears the
 display after loss of permission.
+
+With bits 10, 20 and 22, a one-byte **clientbound** body carries the server's
+transport permissions independently of HUD subscription. Bit 0 allows QUIC
+and bit 1 allows Keel TCP. A zero mask keeps the current transport and 3
+restores automatic selection. Values above 3 are invalid. The client always
+uses its original server addresses and the existing authenticated handoff.
 
 The 56-byte snapshot body holds two big-endian 32-bit counts (remote players,
 then those using Keel) followed by six big-endian 64-bit values in server order.

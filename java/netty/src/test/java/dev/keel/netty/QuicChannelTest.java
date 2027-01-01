@@ -1,5 +1,6 @@
 package dev.keel.netty;
 
+import dev.keel.core.config.ConfigOption;
 import dev.keel.core.config.KeelConfig;
 import dev.keel.core.nativeio.NativeLibrary;
 import dev.keel.core.nativeio.NativeSession;
@@ -36,10 +37,12 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.zip.CRC32;
 
@@ -74,6 +77,55 @@ class QuicChannelTest {
                     }
                 });
         return FallbackConnector.connect(bootstrap, host, port, settings);
+    }
+
+    @Test void pausingQuicRejectsNewSessionsAndLeavesExistingStreamsUsable() throws Exception {
+        AtomicReference<KeelConfig> settings = new AtomicReference<>(KeelConfig.DEFAULTS);
+        ServerMetrics owner = new ServerMetrics();
+        CompletableFuture<Channel> accepted = new CompletableFuture<>();
+        CompletableFuture<Integer> received = new CompletableFuture<>();
+        ChannelInitializer<Channel> init = new ChannelInitializer<Channel>() {
+            @Override protected void initChannel(Channel ch) {
+                ConnectionMetrics.install(ch, true);
+                accepted.complete(ch);
+            }
+        };
+        QuicServer.Acceptor gate = QuicChannel.acceptor(loops, new InetSocketAddress(host, 0), init, settings::get, owner);
+        try (QuicServer server = QuicServer.bind(host, 0, "cubic", gate)) {
+            Channel client = connect(server.port(), ch -> ch.pipeline().addLast(new SimpleChannelInboundHandler<ByteBuf>() {
+                @Override protected void channelRead0(ChannelHandlerContext ctx, ByteBuf data) {
+                    received.complete((int) data.readUnsignedByte());
+                }
+            })).sync().channel();
+            try {
+                Channel existing = accepted.get(3, TimeUnit.SECONDS);
+                settings.set(KeelConfig.DEFAULTS.with(Collections.singletonMap(ConfigOption.QUIC, "false")));
+                try (ServerSocket tcp = new ServerSocket(0, 1, host)) {
+                    KeelConfig target = KeelConfig.DEFAULTS.with(Collections.singletonMap(ConfigOption.PORT,
+                            Integer.toString(server.port())));
+                    Channel fallback = connect(tcp.getLocalPort(), ch -> {}, target).sync().channel();
+                    try {
+                        assertInstanceOf(NioSocketChannel.class, fallback);
+                    } finally {
+                        fallback.close().sync();
+                    }
+                }
+                owner.setBatching(false);
+                existing.writeAndFlush(Unpooled.buffer(1).writeByte(42)).sync();
+                assertEquals(42, received.get(3, TimeUnit.SECONDS).intValue());
+                settings.set(KeelConfig.DEFAULTS);
+                owner.setBatching(true);
+                Channel another = connect(server.port(), ch -> {}).sync().channel();
+                try {
+                    assertInstanceOf(QuicChannel.class, another);
+                    assertTrue(existing.isActive());
+                } finally {
+                    another.close().sync();
+                }
+            } finally {
+                client.close().sync();
+            }
+        }
     }
 
     @Test

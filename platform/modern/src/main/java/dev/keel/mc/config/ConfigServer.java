@@ -15,11 +15,12 @@ public final class ConfigServer {
     private ConfigServer() {}
 
     public static ConfigService service(MinecraftServer server) {
-        return new ConfigService(KeelMod.store(), () -> {
-            var trace = KeelMod.config().traceEnabled() ? KeelMod.traceSettings() : null;
-            ConnectionMetrics.setAutoTrace(trace);
-            if (server != null) server.execute(() ->
-                    ((TerrainSource) server.getConnection()).keel$metrics().setTrace(trace));
+        return new ConfigService(KeelMod.store(), edits -> {
+            var config = KeelMod.config();
+            var trace = KeelMod.traceSettings();
+            if (server == null) ConnectionMetrics.applySettings(edits, config, trace, null);
+            else server.execute(() -> ConnectionMetrics.applySettings(edits, config, trace,
+                    ((TerrainSource) server.getConnection()).keel$metrics()));
         });
     }
 

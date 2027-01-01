@@ -13,12 +13,12 @@ import static dev.keel.core.config.ConfigOption.Side.*;
 
 /** The file parser, editor and server validation use the same keys and bounds. */
 public enum ConfigOption {
-    QUIC(NETWORK, SERVER, RESTART, "quic.enabled", true),
+    QUIC(NETWORK, SERVER, LIVE, "quic.enabled", true),
     PORT(NETWORK, BOTH, RESTART, "quic.port", 0, 0, 65535),
-    TCP(NETWORK, SERVER, RESTART, "tcp.enabled", true),
+    TCP(NETWORK, SERVER, LIVE, "tcp.enabled", true),
     CONGESTION(NETWORK, BOTH, RESTART, "network.congestion", Kind.CONTROLLER, "bbr", 0, 7),
     GRACE(NETWORK, BOTH, RESTART, "quic.resumeGraceSeconds", 15, 0, 15),
-    BATCH(NETWORK, SERVER, CONNECT, "network.batchSmallWrites", true),
+    BATCH(NETWORK, SERVER, LIVE, "network.batchSmallWrites", true),
     DELAY(NETWORK, CLIENT, CONNECT, "connect.tcpDelayMillis", 250, 0, 30000),
     TIMEOUT(NETWORK, CLIENT, CONNECT, "connect.quicTimeoutMillis", 1500, 100, 30000),
 

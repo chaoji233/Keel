@@ -15,6 +15,7 @@ import java.util.Properties;
 /** Local clients and integrated servers share a file, but bound listeners keep their startup settings. */
 public final class ConfigStore {
     private final Path file;
+    private final KeelConfig startup;
     private byte[] disk;
     private long revision;
     private volatile KeelConfig saved;
@@ -22,11 +23,13 @@ public final class ConfigStore {
 
     public ConfigStore(Path file) throws IOException {
         this.file = file;
-        server = saved = KeelConfig.load(file);
+        startup = server = saved = KeelConfig.load(file);
         disk = Files.readAllBytes(file);
     }
 
     public KeelConfig saved() { return saved; }
+    /** Listener resources must survive a temporary admission pause, including on LAN. */
+    public KeelConfig startup() { return startup; }
     public KeelConfig server() { return server; }
     public synchronized long revision() { return revision; }
 
@@ -38,7 +41,10 @@ public final class ConfigStore {
         for (Map.Entry<ConfigOption, String> entry : edits.entrySet()) {
             ConfigOption option = entry.getKey();
             if (!option.allowed(scope, owner)) throw new SecurityException(option.key);
-            if (option.serverApply != ConfigOption.Apply.RESTART) active.put(option, entry.getValue());
+            if (option.serverApply == ConfigOption.Apply.RESTART) continue;
+            if (option == ConfigOption.QUIC && !startup.quicEnabled()) continue;
+            if (option == ConfigOption.TCP && !startup.tcpEnabled()) continue;
+            active.put(option, entry.getValue());
         }
         KeelConfig next = saved.with(edits);
         KeelConfig runtime = server.with(active);

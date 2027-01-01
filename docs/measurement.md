@@ -256,12 +256,14 @@ used a separate full zlib calculation to check the HUD estimate.
 > Record only with participant consent. Keep `.nttrace` files out of public issues and repositories.
 
 `/keel trace start` records current and future connections to this server only.
-Opening another world or connecting to a remote server uses the startup setting.
+Opening another world or connecting to a remote server uses the saved setting.
 Packet totals for closed connections also stay with their original server.
 Check `/keel trace status` and use `/keel trace stop` when finished.
 
-To capture from startup on a test client or server, set `trace.enabled=true` and
-restart. Restore `false` afterwards. Files go to
+Use the recording switch in `/keel gui` to start or stop current and future
+captures on the selected side. Changing only the limit keeps the same files
+and preserves the server command's recording state. To capture from startup,
+set `trace.enabled=true` before launching. Restore `false` afterwards. Files go to
 `keel/traces/` in the game directory. Recording stops at `trace.maxMegabytes` per file.
 
 From `native/`, replace `FILE` with a trace path:

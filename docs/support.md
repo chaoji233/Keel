@@ -163,8 +163,9 @@ library. A missing native library leaves vanilla TCP available.
 Both peers negotiate compact uploads (bit 12), compact downloads (bit 17),
 large packet fragments (bit 18), TCP recovery (bit 19) and [automatic transport switching](architecture.md#automatic-transport-switching)
 (bit 20, Minecraft 1.17 and later) independently. With bit 21, switching to
-TCP can start replay before confirmation. Older peers can use the features
-they share. Small-write batching is a server scheduling setting.
+TCP can start replay before confirmation. Bit 22 allows the server to
+request a switch during play on an Auto session with bits 10 and 20.
+Older peers can use the features they share. Small-write batching is a server scheduling setting.
 It requires no new wire format and adds no wait to uploads.
 
 Keep TCP available for ordinary clients and fallback. Forward UDP on the same

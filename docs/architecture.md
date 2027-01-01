@@ -613,6 +613,15 @@ A download-related switch also checks a 4 KiB reply. If the original QUIC
 session expires, TCP continues for the rest of the login. A fresh TCP login
 does not initiate a QUIC upgrade. Both modes respect the game's own deadlines.
 
+Server permission changes use a negotiated [control record](protocol.md#operator-traffic-hud)
+on the active game stream. When only TCP is allowed, the client probes the
+original TCP address and can switch after authenticated replies regardless
+of relative latency. Failed attempts retry after 30 seconds. When only QUIC
+is allowed, the client checks the standby path immediately and then every
+five seconds while still on TCP. A reply within one second and a quiet
+interaction window permit the existing return handshake. Neither operation
+changes the session keys, framing, login state or recovery deadlines.
+
 ## Short outages and route changes
 
 The transport requests a QUIC keepalive after 500 ms of inactivity. This can

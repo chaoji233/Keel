@@ -12,6 +12,9 @@
 
 ### Changed
 
+- Apply small-write batching and packet recording changes during play. Changing the recording limit preserves the current file.
+- Pause new QUIC or Keel TCP logins from the server editor. Compatible Auto sessions try to move to the remaining transport. Re-enabling a transport disabled at startup requires a restart.
+
 - QUIC and Keel TCP share `network.congestion`, defaulting to BBR. Supported Linux TCP sockets apply it after negotiation and on recovery. Existing `quic.congestion` choices carry over.
 - The settings screen separates client protocol preference from server listeners, accepts algorithm names in search and shows automatic ports, window sizes and transport requirements.
 - Keel no longer adds network statistics to the F3 debug screen. Press F3 + K once for a compact traffic summary, twice for the detailed HUD and a third time to hide it.

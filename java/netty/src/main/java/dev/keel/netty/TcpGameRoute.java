@@ -77,6 +77,8 @@ final class TcpGameRoute implements QuicChannel.Route {
     private volatile long resumptions;
     private volatile boolean tcp, recovering;
     private boolean returning, quicClosed, preparing;
+    private int allowed = AUTO;
+    private long nextPolicyAttempt;
     private int backoff;
     private Channel socket, attempt;
     private ScheduledFuture<?> timer, deadline, retry, returnTimeout;
@@ -116,12 +118,36 @@ final class TcpGameRoute implements QuicChannel.Route {
 
     private static long seconds() { return TimeUnit.NANOSECONDS.toSeconds(System.nanoTime()); }
 
+    @Override public void policy(int allowed) {
+        if (dial == null || this.allowed == allowed) return;
+        this.allowed = allowed;
+        returnPing = 0;
+        nextPolicyAttempt = 0;
+        check();
+    }
+
     private void check() {
         if (!game.isOpen() || returning || recovering || preparing || attempt != null) return;
         long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
         long now = TimeUnit.MILLISECONDS.toSeconds(millis);
         if (tcp && socket != null && game.config().isAutoRead() && now - lastRead >= 19) {
             failed(socket, true);
+            return;
+        }
+        if (allowed != AUTO) {
+            // Both disabled keeps the current carrier. Retry unavailable alternatives
+            // slowly, without interrupting the established stream or its recovery.
+            if (now < nextPolicyAttempt) return;
+            if (!tcp && allowed == ALLOW_TCP) {
+                nextPolicyAttempt = now + 30;
+                probe();
+            } else if (tcp && allowed == ALLOW_QUIC && !quicClosed && quicRx >= discardUntil) {
+                QuicStats path = game.pathStats();
+                if (path != null && !path.recovering()) {
+                    nextPolicyAttempt = now + 5;
+                    pingQuic(false);
+                }
+            }
             return;
         }
         // Regular quality decisions still use whole seconds. Only check more frequently
@@ -143,23 +169,28 @@ final class TcpGameRoute implements QuicChannel.Route {
     }
 
     void sample(long now, boolean outage, long rtt, long minimum, long packets, long losses, long queued) {
+        if (allowed != AUTO) return;
         if (!quality.sample(now, tcp, outage, rtt, minimum, packets, losses, queued)) return;
         if (!tcp) {
             probe();
         } else if (now >= nextCheck && quicRx >= discardUntil) {
             nextCheck = now + (probeBytes() == 0 ? 30 : 120);
-            returnPing = System.nanoTime();
-            try {
-                control(probeBytes() == 0 ? PING : LOAD_PING, returnPing);
-            } catch (IOException ignored) {
-                returnPing = 0;
-            }
+            pingQuic(probeBytes() != 0);
+        }
+    }
+
+    private void pingQuic(boolean load) {
+        returnPing = System.nanoTime();
+        try {
+            control(load ? LOAD_PING : PING, returnPing);
+        } catch (IOException ignored) {
+            returnPing = 0;
         }
     }
 
     int probeBytes() { return quality.probeBytes(); }
 
-    boolean urgent() { return recovering || quality.outage(); }
+    boolean urgent() { return recovering || (allowed == AUTO && quality.outage()); }
 
     // No TCP traffic on a healthy QUIC session. A probe cannot move the cursor.
     private void probe() {
@@ -211,7 +242,7 @@ final class TcpGameRoute implements QuicChannel.Route {
     }
 
     void begin(Channel candidate, long[] samples, long replayFrom) {
-        if (!recovering && quality.outage()) {
+        if (!recovering && allowed == AUTO && quality.outage()) {
             // The old path may have recovered during TCP setup. Do not switch on a stale alarm.
             QuicStats stats = game.pathStats();
             if (stats != null && !stats.recovering() && !quality.stalled(
@@ -221,8 +252,9 @@ final class TcpGameRoute implements QuicChannel.Route {
                 return;
             }
         }
+        boolean wanted = recovering || allowed == ALLOW_TCP || (allowed == AUTO && quality.better(samples));
         if (candidate != attempt || !candidate.isActive() || !game.isOpen()
-                || (replayFrom >= 0 && !history.contains(replayFrom)) || (!recovering && !quality.better(samples))) {
+                || (replayFrom >= 0 && !history.contains(replayFrom)) || !wanted) {
             candidate.close();
             return;
         }
@@ -231,7 +263,7 @@ final class TcpGameRoute implements QuicChannel.Route {
             discardUntil = Long.MAX_VALUE;
             drainingQuic = true;
             tcp = true;
-            recovering = quality.outage();
+            recovering = allowed == AUTO && quality.outage();
             startDeadline();
             if (replayFrom < 0) game.routeWritable(false);
         }
@@ -404,7 +436,8 @@ final class TcpGameRoute implements QuicChannel.Route {
             skipPadding = TcpGameQuality.BURST;
         } else if (dial != null && command == PONG && returnPing != 0 && returnPing == value && !returning) {
             returnPing = 0;
-            if (TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - value) > quality.returnLimit()) return;
+            long limit = allowed == ALLOW_QUIC ? 1_000_000 : quality.returnLimit();
+            if (TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - value) > limit) return;
             // Returning is optional. Prefer a quiet moment to a transfer in the middle of combat.
             ConnectionMetrics metrics = ConnectionMetrics.of(game);
             if (metrics != null && metrics.interacting(500)) return;

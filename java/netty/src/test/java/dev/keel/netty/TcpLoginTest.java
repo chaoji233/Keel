@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TcpLoginTest {
+    private final ServerMetrics owner = new ServerMetrics();
     private final EmbeddedChannel client = channel(false);
     private final EmbeddedChannel server = channel(true);
 
@@ -42,8 +43,9 @@ class TcpLoginTest {
         assertTrue(NativeLibrary.load(NativeLibrary.defaultCacheDir()));
     }
 
-    private static EmbeddedChannel channel(boolean server) {
+    private EmbeddedChannel channel(boolean server) {
         EmbeddedChannel channel = new EmbeddedChannel();
+        if (server) owner.attach(channel);
         ConnectionMetrics.install(channel, server);
         channel.pipeline().addLast("splitter", new ProtobufVarint32FrameDecoder());
         channel.pipeline().addLast("prepender", new ProtobufVarint32LengthFieldPrepender());
@@ -363,6 +365,31 @@ class TcpLoginTest {
         assertTrue(later.isSuccess());
         assertTrue(client.writeInbound(wire(server)));
         assertPacket(client, new byte[]{5});
+    }
+
+    @Test void disablingLiveBatchingDrainsOnlyTheFlushedPrefixAndReenablingReprobes() {
+        BurstTimer timer = startBurst();
+        ChannelFuture pending = update(4);
+        ChannelHandlerContext head = server.pipeline().context("keel_flush");
+        ChannelFuture later = head.write(Unpooled.buffer(2).writeByte(1).writeByte(5));
+        owner.setBatching(false);
+        assertNull(server.pipeline().get(TcpStream.Encoder.class).timer);
+        assertTrue(pending.isSuccess());
+        assertFalse(later.isDone());
+        assertTrue(client.writeInbound(wire(server)));
+        for (int i = 1; i <= 4; i++) assertPacket(client, new byte[]{(byte) i});
+        assertNull(client.readInbound());
+        head.flush();
+        assertTrue(later.isSuccess());
+        owner.setBatching(true);
+        BurstTimer next = server.pipeline().get(TcpStream.Encoder.class).timer;
+        assertNotNull(next);
+        assertNotSame(timer, next);
+        assertNull(client.pipeline().get(TcpStream.Encoder.class).timer);
+        assertTrue(update(6).isSuccess());
+        assertTrue(client.writeInbound(wire(server)));
+        assertPacket(client, new byte[]{5});
+        assertPacket(client, new byte[]{6});
     }
 
     @Test void healthAndPlayerActionsBypassTheTcpWait() {

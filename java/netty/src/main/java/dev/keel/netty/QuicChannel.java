@@ -45,13 +45,16 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
     /** Optional transport extension. Legacy Netty keeps the original QUIC-only path. */
     public interface Routes {
         Route open(QuicChannel game) throws IOException;
-        default int capabilities() { return Route.CAPABILITY | Route.EARLY_REPLAY; }
+        default int capabilities() { return Route.CAPABILITY | Route.EARLY_REPLAY | Route.SERVER_POLICY; }
         default void close() {}
     }
 
     public interface Route extends TcpStatus {
         int CAPABILITY = 1 << 20;
         int EARLY_REPLAY = 1 << 21;
+        int SERVER_POLICY = 1 << 22;
+        int ALLOW_QUIC = 1, ALLOW_TCP = 2, AUTO = ALLOW_QUIC | ALLOW_TCP;
+        void policy(int allowed);
         byte[] fingerprint();
         void pin(byte[] peer);
         boolean tcp();
@@ -124,12 +127,15 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         ClassLoader current = Thread.currentThread().getContextClassLoader();
         ClassLoader loader = current != null ? current : initializer.getClass().getClassLoader();
         return (connection, host, port) -> {
+            // Recovery reuses the existing channel. Only new sessions pass this gate.
+            KeelConfig login = settings.get();
+            if (!login.quicEnabled()) return null;
             EventLoop loop = group.next();
             if (loop.isShuttingDown()) {
                 return null;
             }
             QuicChannel channel = new QuicChannel(loop, new InetSocketAddress(host, port), local, initializer);
-            channel.routes = routes;
+            channel.routes = login.tcpEnabled() ? routes : null;
             if (metrics != null) metrics.attach(channel);
             if (history != null) {
                 history.attach(channel);
@@ -141,7 +147,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
                     // lazy Netty worker, mod loaders cannot resolve mixin classes.
                     Thread thread = Thread.currentThread();
                     if (thread.getContextClassLoader() == null && loader != null) thread.setContextClassLoader(loader);
-                    channel.start(settings.get(), () -> true);
+                    channel.start(login, () -> true);
                 });
                 return channel;
             } catch (RejectedExecutionException e) {
@@ -163,8 +169,8 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         boolean server = local != null;
         try {
             loop.register(this).syncUninterruptibly();
-            if (server && NettyTransport.CAN_GATHER && settings.batchSmallWrites()) {
-                burst = new Burst();
+            if (server && NettyTransport.CAN_GATHER) {
+                burst = new Burst(settings.batchSmallWrites());
                 pipeline().addFirst("keel_burst", burst);
             }
             int deadline = server ? 10000 : settings.quicTimeoutMillis();
@@ -437,13 +443,18 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         }
     }
 
-    BurstPriority burstPriority() { return burst == null ? null : burst.timer.priority; }
+    void registerBatching(ConnectionMetrics metrics) {
+        if (burst != null) metrics.registerBatching(burst.initial, burst::drain, timer -> burst.timer = timer);
+    }
 
     private final class Burst extends ChannelOutboundHandlerAdapter {
-        final BurstTimer timer = new BurstTimer(QuicChannel.this, this::drain);
+        final boolean initial;
+        BurstTimer timer;
+
+        Burst(boolean initial) { this.initial = initial; }
 
         boolean defer(ChannelOutboundBuffer out) {
-            return timer.defer(out.size(), ((ByteBuf) out.current()).readableBytes() <= 512
+            return timer != null && timer.defer(out.size(), ((ByteBuf) out.current()).readableBytes() <= 512
                     && !NettyTransport.overLimit(out, 4096));
         }
 
@@ -453,7 +464,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         }
 
         @Override public void close(ChannelHandlerContext ctx, ChannelPromise promise) {
-            timer.close();
+            if (timer != null) timer.close();
             ctx.close(promise);
         }
     }
@@ -574,7 +585,7 @@ public final class QuicChannel extends AbstractChannel implements QuicConnection
         open = false;
         active = false;
         if (route != null) route.close();
-        if (burst != null) burst.timer.cancel();
+        if (burst != null && burst.timer != null) burst.timer.cancel();
         if (!ready.isDone()) {
             ready.tryFailure(new ClosedChannelException());
         }

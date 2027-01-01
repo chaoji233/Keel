@@ -108,10 +108,7 @@ final class TcpStream extends SimpleChannelInboundHandler<ByteBuf> {
 
         @Override public void handlerAdded(ChannelHandlerContext ctx) {
             ConnectionMetrics metrics = ConnectionMetrics.of(ctx.channel());
-            if (batching && metrics != null) {
-                timer = new BurstTimer(ctx.channel(), () -> flushPending(ctx));
-                metrics.burstPriority(timer.priority);
-            }
+            if (metrics != null) metrics.registerBatching(batching, () -> flushPending(ctx), next -> timer = next);
         }
 
         private static CoalescingBufferQueue newQueue(Channel channel) {
@@ -215,10 +212,9 @@ final class TcpStream extends SimpleChannelInboundHandler<ByteBuf> {
         }
 
         @Override public void handlerRemoved(ChannelHandlerContext ctx) {
-            if (timer != null) {
-                timer.cancel();
-                ConnectionMetrics.of(ctx.channel()).burstPriority(null);
-            }
+            ConnectionMetrics metrics = ConnectionMetrics.of(ctx.channel());
+            if (metrics != null) metrics.unregisterBatching();
+            timer = null;
             queue.releaseAndFailAll(new ClosedChannelException());
         }
     }

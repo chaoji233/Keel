@@ -1,5 +1,7 @@
 package dev.keel.netty;
 
+import dev.keel.core.config.ConfigOption;
+import dev.keel.core.config.KeelConfig;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -10,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -158,6 +161,48 @@ class ConnectionMetricsTest {
         channel.close();
         assertEquals(1, traces().size());
         channel.finishAndReleaseAll();
+    }
+
+    @Test void liveTraceEditsPreserveFilesAndManualServerOverrides() throws Exception {
+        ServerMetrics server = new ServerMetrics();
+        EmbeddedChannel client = new EmbeddedChannel(), accepted = new EmbeddedChannel();
+        try {
+            server.attach(accepted);
+            ConnectionMetrics local = ConnectionMetrics.install(client, false);
+            ConnectionMetrics remote = ConnectionMetrics.install(accepted, true);
+            KeelConfig enabled = KeelConfig.DEFAULTS.with(Collections.singletonMap(ConfigOption.TRACE, "true"));
+            ConnectionMetrics.TraceSettings settings = new ConnectionMetrics.TraceSettings(dir, 1024);
+            ConnectionMetrics.applySettings(Collections.singleton(ConfigOption.TRACE), enabled, settings, null);
+            assertTrue(local.tracing());
+            assertFalse(remote.tracing());
+            server.setTrace(settings);
+            local.packetSent("sample", bytes(100), 0, 100);
+            remote.packetReceived("sample", bytes(100), 0, 100);
+            ConnectionMetrics.applySettings(Collections.singleton(ConfigOption.TRACE_LIMIT), enabled,
+                    new ConnectionMetrics.TraceSettings(dir, 2048), server);
+            assertTrue(local.tracing());
+            assertTrue(remote.tracing());
+            assertEquals(2, traces().size());
+            ConnectionMetrics.applySettings(Collections.singleton(ConfigOption.TRACE_LIMIT), enabled,
+                    new ConnectionMetrics.TraceSettings(dir, 64), server);
+            assertFalse(local.tracing());
+            assertFalse(remote.tracing());
+            assertEquals(2, traces().size());
+            server.setTrace(null);
+            ConnectionMetrics.applySettings(Collections.singleton(ConfigOption.TRACE_LIMIT), enabled, settings, server);
+            assertFalse(server.recordingNewConnections());
+            assertFalse(local.tracing());
+            ConnectionMetrics.applySettings(Collections.singleton(ConfigOption.TRACE), enabled, settings, server);
+            assertTrue(local.tracing());
+            assertTrue(remote.tracing());
+            ConnectionMetrics.applySettings(Collections.singleton(ConfigOption.TRACE), KeelConfig.DEFAULTS, settings, server);
+            assertFalse(local.tracing());
+            assertFalse(remote.tracing());
+            assertNull(ConnectionMetrics.autoTrace());
+        } finally {
+            client.finishAndReleaseAll();
+            accepted.finishAndReleaseAll();
+        }
     }
 
     @Test void serverCommandAndClosedTotalsStayWithOneWorld() throws Exception {

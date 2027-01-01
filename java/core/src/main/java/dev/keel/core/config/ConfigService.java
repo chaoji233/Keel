@@ -9,15 +9,17 @@ import java.util.ConcurrentModificationException;
 import java.util.EnumMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
 
 /** The platform supplies the current explicit OP level on every request, including saves. */
 public final class ConfigService {
     private final ConfigStore store;
-    private final Runnable updateTrace;
+    private final Consumer<Set<ConfigOption>> updateConnections;
 
-    public ConfigService(ConfigStore store, Runnable updateTrace) {
+    public ConfigService(ConfigStore store, Consumer<Set<ConfigOption>> updateConnections) {
         this.store = store;
-        this.updateTrace = updateTrace;
+        this.updateConnections = updateConnections;
     }
 
     public ConfigMessage open(int level) {
@@ -55,8 +57,11 @@ public final class ConfigService {
         if (message.action != Action.EDIT || !message.running.isEmpty()) return ConfigMessage.empty(Action.INVALID);
         try {
             store.save(message.revision, scope, owner, message.values);
-            if (message.values.containsKey(ConfigOption.TRACE) || message.values.containsKey(ConfigOption.TRACE_LIMIT)) {
-                updateTrace.run();
+            Set<ConfigOption> edits = message.values.keySet();
+            if (edits.contains(ConfigOption.TRACE) || edits.contains(ConfigOption.TRACE_LIMIT)
+                    || edits.contains(ConfigOption.BATCH) || edits.contains(ConfigOption.QUIC)
+                    || edits.contains(ConfigOption.TCP)) {
+                updateConnections.accept(edits);
             }
             return snapshot(Action.SAVED, scope, owner);
         } catch (ConcurrentModificationException e) {

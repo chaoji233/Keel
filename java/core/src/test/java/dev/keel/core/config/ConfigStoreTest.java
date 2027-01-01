@@ -70,7 +70,8 @@ class ConfigStoreTest {
                     store.server().value(option), option.key);
         }
         assertFalse(store.server().prioritizeChunks());
-        assertTrue(store.server().quicEnabled());
+        assertFalse(store.server().quicEnabled());
+        assertTrue(store.startup().quicEnabled());
         assertFalse(reloaded.quicEnabled());
         assertEquals(1, store.revision());
     }

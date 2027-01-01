@@ -132,4 +132,4 @@ update kept it below 0.13 ms in all five 8 ms trials.
 
 This test isolates a possible delay and cannot establish how often it
 occurs during play. Servers with frequent network-thread stalls can set
-`network.batchSmallWrites=false` for new connections on both transports.
+`network.batchSmallWrites=false` in the editor for current and new connections on both transports.
