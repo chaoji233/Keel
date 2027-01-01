@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — Unreleased
 
 ### Added
 
@@ -14,7 +14,6 @@
 
 - Apply small-write batching and packet recording changes during play. Changing the recording limit preserves the current file.
 - Pause new QUIC or Keel TCP logins from the server editor. Compatible Auto sessions try to move to the remaining transport. Re-enabling a transport disabled at startup requires a restart.
-
 - QUIC and Keel TCP share `network.congestion`, defaulting to BBR. Supported Linux TCP sockets apply it after negotiation and on recovery. Existing `quic.congestion` choices carry over.
 - The settings screen separates client protocol preference from server listeners, accepts algorithm names in search and shows automatic ports, window sizes and transport requirements.
 - Keel no longer adds network statistics to the F3 debug screen. Press F3 + K once for a compact traffic summary, twice for the detailed HUD and a third time to hide it.
@@ -24,11 +23,12 @@
 - Auto keeps game traffic moving during protocol changes and reacts sooner when UDP stops responding.
 - Reduced CPU work when estimating large mod sync packets during login and repeat joins.
 - Servers reuse vanilla size estimates for identical chunk packets when players load the same terrain.
-- Small, repetitive server updates use less bandwidth over QUIC and Keel TCP.
 - Servers group small updates on QUIC (Netty 4.1 and later) and Keel TCP (Minecraft 1.16.5 and later). Player interactions and knockback take priority. Set `network.batchSmallWrites=false` to disable batching. Existing `quic.batchSmallWrites` choices carry over.
 
 ### Fixed
 
+- Fixed crashes when using settings buttons on Forge builds that use SRG mappings, including Minecraft 1.20.1.
+- Fixed startup on NeoForge 26.1.2.61-beta with MixinExtras 0.5.4.
 - Fixed inflated vanilla traffic and savings estimates when joining large modpacks. The traffic HUD also samples more chunks during initial terrain loading.
 - Boolean settings and `quic.congestion` now ignore surrounding whitespace. Invalid boolean values log a warning and remain disabled.
 - Fixed a misleading chunk tracking warning when older versions could not adjust the keepalive timeout.

@@ -1,4 +1,4 @@
 # Commit the exact tag version (without v) and its release scope together.
 # Examples: ["26.4.1-*"], ["1.7.10-forge", "1.21.1-fabric"], ["*-neoforge"].
-version = "0.1.0"
+version = "0.2.0"
 targets = ["all"]
