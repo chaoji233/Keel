@@ -36,11 +36,15 @@ public final class RemapForge {
                         out.acceptField(new Member(owner, field.getName(named), field.getDesc(named)), mapped.getName(srg));
                     }
                 }
-                for (var method : cls.getMethods()) {
-                    var mapped = target.getMethod(method.getSrcName(), method.getSrcDesc());
-                    if (mapped != null && method.getName(named) != null && !method.getSrcName().startsWith("<")) {
-                        out.acceptMethod(new Member(owner, method.getName(named), method.getDesc(named)), mapped.getName(srg));
-                    }
+                // Loom omits identity mappings such as CycleButton.OnValueChange.onValueChange.
+                // MCP still renames those methods, including the SAM name at lambda call sites.
+                for (var mapped : target.getMethods()) {
+                    String source = mapped.getSrcName();
+                    if (source.startsWith("<") || mapped.getName(srg) == null) continue;
+                    String desc = mapped.getSrcDesc();
+                    var method = cls.getMethod(source, desc);
+                    String name = method == null || method.getName(named) == null ? source : method.getName(named);
+                    out.acceptMethod(new Member(owner, name, official.mapDesc(desc, named)), mapped.getName(srg));
                 }
             }
         }).extension(new MixinExtension()).build();

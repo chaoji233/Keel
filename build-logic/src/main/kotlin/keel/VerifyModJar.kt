@@ -3,6 +3,11 @@ package keel
 import com.electronwill.nightconfig.core.UnmodifiableConfig
 import com.electronwill.nightconfig.toml.TomlParser
 import groovy.json.JsonSlurper
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.Type
+import org.objectweb.asm.tree.AnnotationNode
+import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import java.io.File
 import java.util.jar.JarFile
 
@@ -14,6 +19,14 @@ fun verifyModJar(file: File, game: Game, loader: String) = JarFile(file).use { j
     }
     fun json(path: String) = JsonSlurper().parseText(read(path)) as Map<*, *>
     fun hasClass(name: String) = jar.getEntry(name.replace('.', '/') + ".class") != null
+    fun bytecode(name: String): ClassNode {
+        val entry = jar.getJarEntry(name.replace('.', '/') + ".class")
+        return jar.getInputStream(entry).use {
+            val node = ClassNode()
+            ClassReader(it).accept(node, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+            node
+        }
+    }
     fun expectVersion(actual: Any?, expected: String) {
         check(actual == expected) { "$file declares Minecraft '$actual', expected '$expected'" }
     }
@@ -23,6 +36,19 @@ fun verifyModJar(file: File, game: Game, loader: String) = JarFile(file).use { j
     val screen = if (modern) "dev.keel.mc.client.ConfigScreen" else "dev.keel.legacy.LegacyConfigScreen"
     for (type in listOf(screen, "dev.keel.core.config.ConfigEditor", "dev.keel.netty.ConfigCodec")) {
         check(hasClass(type)) { "Missing settings editor class $type in $file" }
+    }
+    if (modern && platform == "forge" && game.mcp != null) {
+        // Named development tests cannot exercise SRG lambda linkage in a production jar.
+        val callbacks = bytecode(screen).methods.flatMap { it.instructions.toArray().toList() }
+            .filterIsInstance<InvokeDynamicInsnNode>()
+            .filter { it.bsm.owner == "java/lang/invoke/LambdaMetafactory" }
+            .filter { Type.getReturnType(it.desc).className.startsWith("net.minecraft.client.gui.components.") }
+        check(callbacks.isNotEmpty()) { "Missing settings button callbacks in $file" }
+        for (callback in callbacks) {
+            check(callback.name.matches(Regex("m_[0-9]+_"))) {
+                "Unmapped settings callback ${callback.name}${callback.desc} in $file"
+            }
+        }
     }
     check(jar.entries().asSequence().none { it.name.startsWith("net/minecraft/") || it.name.startsWith("com/mojang/") }) {
         "Game descriptors leaked into $file"
@@ -85,6 +111,14 @@ fun verifyModJar(file: File, game: Game, loader: String) = JarFile(file).use { j
         for (name in mixins) {
             val type = "${config["package"]}.$name"
             check(hasClass(type)) { "Missing $type referenced by $path in $file" }
+            if (platform == "neoforge" && game.minecraft == "26.1.2") {
+                // The oldest supported loader bundles MixinExtras 0.5.4, which casts @At to AnnotationNode.
+                for (method in bytecode(type).methods) {
+                    val redirect = method.visibleAnnotations.orEmpty().find { it.desc.endsWith("/Redirect;") } ?: continue
+                    val at = redirect.values.chunked(2).single { it.first() == "at" }.last()
+                    check(at is AnnotationNode) { "Incompatible @Redirect.at on $type.${method.name} in $file" }
+                }
+            }
         }
         if (path == "keel.mixins.json") {
             val needsPlugin = platform == "forge" && game.fml != null && (game.shadeExtras || game.fml in 49..59)

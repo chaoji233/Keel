@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation(libs.asm.tree)
     implementation(libs.jsvg)
     implementation(libs.nightconfig.toml)
 
