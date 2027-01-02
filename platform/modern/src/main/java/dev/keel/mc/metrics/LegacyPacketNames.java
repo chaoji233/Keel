@@ -23,6 +23,7 @@ final class LegacyPacketNames {
             //?}
             if (type == ClientboundPlayerPositionPacket.class) return "player_position";
             if (type == ClientboundSetHealthPacket.class) return "set_health";
+            if (type == ClientboundSetScorePacket.class) return "set_score";
             //? if >=1.19.4 {
             if (type == net.minecraft.network.protocol.BundleDelimiterPacket.class) return "bundle_delimiter";
             if (type == ClientboundDamageEventPacket.class) return "damage_event";

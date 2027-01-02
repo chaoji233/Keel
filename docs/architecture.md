@@ -215,6 +215,13 @@ decision. Fixed-order traffic tends to compress better without this transform.
 The receiver needs only explicitly defined prefixes, not the predictor or a
 mod registry. The dictionary is never shared across connections.
 
+On Minecraft 1.17 and later, the server can use the existing sparse history
+for 12–95 byte `set_score` packets if both peers negotiate
+[short updates](protocol.md#sparse-updates) at QUIC login. The predictor
+compares packets of the same size and ID, so a patch can describe changes
+to both the score holder and the value. Dense changes fall back to ordinary
+stream compression. The client still receives every score in order.
+
 Large public payloads use a separate [opt-in cache](protocol.md#public-payloads).
 Each endpoint checks its own channel allowlist. The client can pin up to 128
 blocks and advertise their content IDs. Changing the allowlist changes the disk

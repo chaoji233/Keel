@@ -30,6 +30,7 @@ public final class PlayCompression {
     private final boolean indexed;
     private final boolean legacyLight;
     private final int lastTag;
+    private final boolean shortUpdates;
     private TileGzip tiles;
     private UpdateDelta.Sender updates;
     private PayloadIndex payloads;
@@ -51,6 +52,11 @@ public final class PlayCompression {
     }
 
     PlayCompression(boolean indexed, boolean legacyLight, int lastTag) {
+        this(indexed, legacyLight, lastTag, false);
+    }
+
+    PlayCompression(boolean indexed, boolean legacyLight, int lastTag, boolean shortUpdates) {
+        this.shortUpdates = shortUpdates;
         this.lastTag = lastTag;
         this.indexed = indexed;
         this.legacyLight = legacyLight;
@@ -63,15 +69,16 @@ public final class PlayCompression {
         boolean indexed = KeelSession.supports(channel, NativeSession.CAPABILITY_PAYLOAD_INDEX);
         boolean delta = indexed && KeelSession.supports(channel, NativeSession.CAPABILITY_UPDATE_DELTA);
         boolean extended = delta && KeelSession.supports(channel, NativeSession.CAPABILITY_EXTENDED_UPDATES);
+        boolean shortUpdates = extended && KeelSession.supports(channel, NativeSession.CAPABILITY_SHORT_UPDATES);
         boolean tile = extended && NettyTransport.FIXED_ENTITY_IDS
                 && KeelSession.supports(channel, NativeSession.CAPABILITY_TILE_GZIP);
         int lastTag = tile ? TILE : extended ? LARGE_SPLICE : delta ? PATCH : indexed ? PAYLOAD : ESCAPE;
         boolean legacyLight = ChunkCache.format(channel) == ChunkCache.Format.HEIGHTMAPS;
         PayloadCache.install(channel, server, splitter);
         if (server) {
-            channel.attr(KEY).setIfAbsent(new PlayCompression(indexed, legacyLight, lastTag));
+            channel.attr(KEY).setIfAbsent(new PlayCompression(indexed, legacyLight, lastTag, shortUpdates));
         } else if (channel.pipeline().get(PlayDecoder.class) == null) {
-            channel.pipeline().addAfter(splitter, "keel_play", new PlayDecoder(legacyLight, lastTag));
+            channel.pipeline().addAfter(splitter, "keel_play", new PlayDecoder(legacyLight, lastTag, shortUpdates));
         }
     }
 
@@ -106,13 +113,14 @@ public final class PlayCompression {
             return;
         }
         boolean payload = "custom_payload".equals(name);
-        if (lastTag >= PATCH && (payload || "block_entity_data".equals(name))) {
-            if (!payload && lastTag == TILE) {
+        boolean score = shortUpdates && "set_score".equals(name) && packet.readableBytes() < UpdateDelta.MIN;
+        if (lastTag >= PATCH && (payload || score || "block_entity_data".equals(name))) {
+            if (!payload && !score && lastTag == TILE) {
                 if (tiles == null) tiles = new TileGzip();
                 if (tiles.encode(packet)) return;
             }
             if (updates == null) updates = new UpdateDelta.Sender(lastTag >= LARGE_SPLICE);
-            if (updates.encode(packet, payload)) return;
+            if (updates.encode(packet, payload, score)) return;
         }
         if (indexed && payload) {
             if (payloads == null) {

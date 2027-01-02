@@ -165,6 +165,8 @@ class TcpLoginTest {
         assertTrue(KeelSession.supports(server, NativeSession.CAPABILITY_COMPACT_UPLINK));
         assertTrue(KeelSession.supports(client, NativeSession.CAPABILITY_COMPACT_DOWNLINK));
         assertTrue(KeelSession.supports(server, NativeSession.CAPABILITY_COMPACT_DOWNLINK));
+        assertFalse(KeelSession.supports(client, NativeSession.CAPABILITY_SHORT_UPDATES));
+        assertFalse(KeelSession.supports(server, NativeSession.CAPABILITY_SHORT_UPDATES));
         assertNotNull(ChunkCache.stats(client));
         assertEquals("Keel TCP", ConnectionMetrics.of(client).transport());
         assertNull(ConnectionMetrics.of(client).quicStats());

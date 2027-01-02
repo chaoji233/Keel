@@ -232,6 +232,8 @@ codec       := algorithm:u8 | level:i8 | window_log:u8
   Bit 20 (`0x100000`) enables [transport switching](#transport-switching) on modern QUIC sessions.
   Bit 21 (`0x200000`) permits early replay with bit 20.
   Bit 22 (`0x400000`) enables server transport requests with bits 10 and 20.
+  Bit 23 (`0x800000`) lowers the small [sparse update](#sparse-updates)
+  minimum with bits 1, 6, 13 and 15.
   Ignore unknown bits and `ext`.
 
 ## Frames
@@ -393,6 +395,18 @@ and the replacement middle. Reject overlapping ranges and outputs outside
 the slot size class. Copy the result back into the slot. An unused seed
 costs two bytes. After two unproductive seeds, the sender skips eight
 candidates in that slot and then probes again.
+
+With bits 1, 6, 13, 15 and 23 negotiated, accept 12–2048 bytes for small
+seeds and reconstructed small patches and splices. The tags, slot count,
+16-edit decoder limit and large slot bounds stay unchanged. A session
+that switches from QUIC to TCP retains its negotiated limits and history.
+Fresh TCP sessions and peers without bit 23 keep the 96-byte minimum.
+
+Keel's sender uses the 12–95 byte range only for `set_score` packets on
+Minecraft 1.17 and later. Both peers must enable `compression.play` at
+QUIC login. For equal-length scores, the sender limits edits to a quarter
+of the packet length or 16, whichever is smaller. This selection rule
+places no additional constraints on the decoder.
 
 Bit 16 extends escaping through `0xea` on protocol 5. This tag replaces
 S35 ID `0x35` and carries the coordinates, action and original gzip length

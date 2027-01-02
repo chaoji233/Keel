@@ -10,17 +10,24 @@ import static dev.keel.netty.play.PlayCompression.*;
 
 /** Connection-local prediction of serialized updates. No assumptions about NBT or mod schemas. */
 final class UpdateDelta {
-    private static final int MIN = 96;
+    static final int MIN = 96;
+    private static final int SHORT_MIN = 12;
     private static final int MAX = 2048;
     private static final int LARGE_MAX = 16384;
     private static final int LARGE_SLOTS = 32;
     private static final int CHANGES = 16;
-    private final byte[][] slots = new byte[256 + LARGE_SLOTS][];
+    private static final int SLOTS = 256 + LARGE_SLOTS;
+    private final byte[][] slots = new byte[SLOTS][];
+    private final int minimum;
+
+    UpdateDelta(boolean shortUpdates) {
+        minimum = shortUpdates ? SHORT_MIN : MIN;
+    }
 
     static final class Sender {
-        private final UpdateDelta history = new UpdateDelta();
-        private final boolean[] defined = new boolean[history.slots.length];
-        private final byte[] debt = new byte[history.slots.length];
+        private final byte[][] slots = new byte[SLOTS][];
+        private final boolean[] defined = new boolean[SLOTS];
+        private final byte[] debt = new byte[SLOTS];
         private final int[] offsets = new int[CHANGES];
         private final byte[] changes = new byte[CHANGES];
         private final boolean extended;
@@ -29,9 +36,9 @@ final class UpdateDelta {
             this.extended = extended;
         }
 
-        boolean encode(ByteBuf packet, boolean payload) {
+        boolean encode(ByteBuf packet, boolean payload, boolean score) {
             int size = packet.readableBytes();
-            if (size < MIN || size > (extended ? LARGE_MAX : MAX)) return false;
+            if (size < (score ? SHORT_MIN : MIN) || size > (extended ? LARGE_MAX : MAX)) return false;
             int start = packet.readerIndex();
             // Include the channel and a likely target address. Collisions only affect prediction.
             int prefix = NettyTransport.FIXED_ENTITY_IDS ? 11 : 9;
@@ -44,7 +51,10 @@ final class UpdateDelta {
                 if (extended && NettyTransport.FIXED_ENTITY_IDS) skip = name + 2;
             }
             boolean large = size > MAX;
-            int hash = extended ? 1 : size;
+            // Compare successive scores of equal size, including changes to the holder.
+            // No world state or assumptions about the encoding of the value are needed.
+            if (score) prefix = 1;
+            int hash = extended && !score ? 1 : size;
             for (int i = 0; i < prefix; i++) {
                 if (i == skip) i += 2;
                 hash = 31 * hash + packet.getByte(start + i);
@@ -55,19 +65,20 @@ final class UpdateDelta {
                 debt[slot]++;
                 return false;
             }
-            byte[] previous = history.slots[slot];
-            if (previous == null || (!extended && previous.length != size)) return observe(packet, slot);
+            byte[] previous = slots[slot];
+            if (previous == null) return observe(packet, slot);
             int count = 0;
             if (previous.length == size) {
                 for (int i = 0; i < size; i++) {
                     byte value = packet.getByte(start + i);
                     if (value == previous[i]) continue;
-                    if (count == CHANGES) return observe(packet, slot);
+                    if (count == CHANGES || (score && count >= size / 4)) return observe(packet, slot);
                     offsets[count] = i;
                     changes[count++] = (byte) (value - previous[i]);
                 }
                 if (count == 0 && !defined[slot]) return false;
             } else {
+                if (!extended || score || previous.length < MIN) return observe(packet, slot);
                 // A single insertion, deletion or replacement. Copy both unchanged ends.
                 int limit = Math.min(previous.length, size);
                 int head = 0, tail = 0;
@@ -84,7 +95,7 @@ final class UpdateDelta {
                 VarInts.write(packet, head);
                 VarInts.write(packet, tail);
                 packet.writeBytes(current, head, size - head - tail);
-                history.slots[slot] = current;
+                slots[slot] = current;
                 debt[slot] = 0;
                 return true;
             }
@@ -105,10 +116,10 @@ final class UpdateDelta {
 
         private boolean observe(ByteBuf packet, int slot) {
             defined[slot] = false;
-            byte[] previous = history.slots[slot];
+            byte[] previous = slots[slot];
             if (previous == null || previous.length != packet.readableBytes()) {
                 previous = new byte[packet.readableBytes()];
-                history.slots[slot] = previous;
+                slots[slot] = previous;
             }
             packet.getBytes(packet.readerIndex(), previous);
             return false;
@@ -118,14 +129,14 @@ final class UpdateDelta {
             // Each seed costs two extra bytes. Any successful patch repays both seeds.
             // If both seeds went unused, leave eight candidates to Zstd before probing again.
             if (extended && debt[slot] >= 4) {
-                history.slots[slot] = null;
+                slots[slot] = null;
                 debt[slot] = -7;
                 return false;
             }
             if (packet.maxWritableBytes() < 2) return false;
             observe(packet, slot);
             packet.writerIndex(packet.readerIndex()).writeByte(large ? LARGE_SEED : SEED)
-                    .writeByte(slot).writeBytes(history.slots[slot]);
+                    .writeByte(slot).writeBytes(slots[slot]);
             defined[slot] = true;
             if (extended) debt[slot] += 2;
             return true;
@@ -175,8 +186,8 @@ final class UpdateDelta {
         return alloc.buffer(data.length, data.length).writeBytes(data);
     }
 
-    private static void validate(int size, boolean large, int remaining) {
-        if (size > remaining || size < (large ? MAX + 1 : MIN) || size > (large ? LARGE_MAX : MAX)) {
+    private void validate(int size, boolean large, int remaining) {
+        if (size > remaining || size < (large ? MAX + 1 : minimum) || size > (large ? LARGE_MAX : MAX)) {
             throw new CorruptedFrameException("Invalid update size");
         }
     }

@@ -307,6 +307,7 @@ class QuicChannelTest {
                         assertEquals(both, quic.supports(NativeSession.CAPABILITY_PLAY));
                         assertFalse(quic.supports(0x80), "Retired capability must stay disabled");
                         assertEquals(both, quic.supports(NativeSession.CAPABILITY_PAYLOAD_INDEX));
+                        assertEquals(both, quic.supports(NativeSession.CAPABILITY_SHORT_UPDATES));
                         assertEquals(both, quic.supports(NativeSession.CAPABILITY_CHUNK_RETENTION));
                         assertTrue(quic.supports(NativeSession.CAPABILITY_CHUNK_CACHE));
                     } finally {

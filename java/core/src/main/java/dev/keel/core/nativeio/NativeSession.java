@@ -39,6 +39,9 @@ public final class NativeSession implements AutoCloseable {
     /** Split large clientbound packets before Minecraft's 21-bit length prefix. */
     public static final int CAPABILITY_PACKET_FRAGMENTS = 1 << 18;
 
+    /** Permit short records in the negotiated sparse update history. */
+    public static final int CAPABILITY_SHORT_UPDATES = 1 << 23;
+
     private long handle;
 
     private NativeSession(long handle) {

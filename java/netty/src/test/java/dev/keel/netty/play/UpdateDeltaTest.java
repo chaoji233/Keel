@@ -16,6 +16,64 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.*;
 
 class UpdateDeltaTest {
+    @Test void shortScoresRequireNegotiationAndPreserveEveryByte() {
+        for (boolean enabled : new boolean[]{false, true}) {
+            PlayCompression sender = new PlayCompression(true, false, PlayCompression.LARGE_SPLICE, enabled);
+            EmbeddedChannel peer = new EmbeddedChannel(new PlayDecoder(false, PlayCompression.LARGE_SPLICE, enabled));
+            try {
+                for (int size : new int[]{11, 12, 25, 26, 95, 96}) {
+                    for (int i = 0; i < 64; i++) {
+                        ByteBuf packet = Unpooled.directBuffer().writeShort(42).skipBytes(2)
+                                .writeByte(90).writeZero(size - 3).writeShort(i);
+                        byte[] original = ByteBufUtil.getBytes(packet);
+                        sender.encode("set_score", packet);
+                        assertEquals(42, packet.getShort(0));
+                        if (!enabled || size < 12 || size >= 96) {
+                            assertArrayEquals(original, ByteBufUtil.getBytes(packet));
+                        } else if (i >= 2) {
+                            assertEquals(PlayCompression.PATCH, packet.getUnsignedByte(2));
+                            assertTrue(packet.readableBytes() < size);
+                        }
+                        assertTrue(peer.writeInbound(packet));
+                        ByteBuf restored = peer.readInbound();
+                        try { assertArrayEquals(original, ByteBufUtil.getBytes(restored)); }
+                        finally { restored.release(); }
+                    }
+                }
+            } finally { peer.finishAndReleaseAll(); }
+        }
+    }
+
+    @Test void shortUnrelatedOrDenseUpdatesStayLiteral() {
+        PlayCompression sender = new PlayCompression(true, false, PlayCompression.LARGE_SPLICE, true);
+        Random random = new Random(521);
+        for (String type : new String[]{"set_score", "block_entity_data", "custom_payload"}) {
+            byte[] data = new byte[32];
+            for (int i = 0; i < 32; i++) {
+                if (type.equals("set_score")) random.nextBytes(data);
+                data[0] = 17;
+                data[31] = (byte) i;
+                ByteBuf packet = Unpooled.buffer().writeBytes(data);
+                try {
+                    sender.encode(type, packet);
+                    assertArrayEquals(data, ByteBufUtil.getBytes(packet));
+                } finally { packet.release(); }
+            }
+        }
+    }
+
+    @Test void shortSeedCannotBypassNegotiatedMinimum() {
+        for (boolean enabled : new boolean[]{false, true}) {
+            EmbeddedChannel peer = new EmbeddedChannel(new PlayDecoder(false, PlayCompression.LARGE_SPLICE, enabled));
+            try {
+                ByteBuf seed = Unpooled.buffer().writeByte(PlayCompression.SEED).writeByte(1)
+                        .writeZero(enabled ? 11 : 95);
+                assertThrows(CorruptedFrameException.class, () -> peer.writeInbound(seed));
+                assertFalse(peer.isActive());
+            } finally { peer.finishAndReleaseAll(); }
+        }
+    }
+
     @Test void compareStreamBytes() throws Exception {
         assertTrue(NativeLibrary.load(NativeLibrary.defaultCacheDir()));
         for (boolean mod : new boolean[]{false, true}) {

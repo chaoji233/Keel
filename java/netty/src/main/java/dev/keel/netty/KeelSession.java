@@ -31,6 +31,9 @@ public final class KeelSession {
         if (quic && settings.adaptiveCompression()) offer |= NativeSession.CAPABILITY_ADAPTIVE_COMPRESSION;
         if (settings.playCompression()) offer |= NativeSession.CAPABILITY_PLAY | NativeSession.CAPABILITY_PAYLOAD_INDEX
                 | NativeSession.CAPABILITY_UPDATE_DELTA | NativeSession.CAPABILITY_EXTENDED_UPDATES;
+        if (quic && !NettyTransport.FIXED_ENTITY_IDS && settings.playCompression()) {
+            offer |= NativeSession.CAPABILITY_SHORT_UPDATES;
+        }
         if (settings.regionalOffers()) offer |= NativeSession.CAPABILITY_REGIONAL_OFFERS;
         if (settings.playCompression() && !settings.publicChannels().isEmpty()) offer |= NativeSession.CAPABILITY_PAYLOAD_CACHE;
         return NativeSession.create(server, NativeSession.ALGORITHM_ZSTD, settings.compressionLevel(),
