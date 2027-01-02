@@ -473,9 +473,13 @@ the requested chunks per tick in Minecraft's batch ACK. This works on
 QUIC and Keel TCP independently of the server's `chunks.prioritize` setting.
 The server still applies its own limits to the request.
 
-`ChunkBatchDemand` divides the time between batch markers by the chunk
-count, including restoration and network waits. For three consecutive
-batches this cost must be below 7 ms divided by the vanilla request.
+`ChunkBatchDemand` estimates receive time per chunk from the interval
+between batch markers. Restoration on the Netty thread can overlap game
+work. For intervals up to 14 ms, the client discounts measured restoration
+time by at most half the interval. Both markers must run on the decoder's
+event loop and the decoded record count must match the batch size.
+Network waits still count in full. For three consecutive batches the
+resulting cost per chunk must be below 7 ms divided by the vanilla request.
 For the first qualifying streak, the first fast batch seeds the estimate
 so that it excludes one-time login costs. Later streaks start from the
 vanilla cost estimate to retain the effect of recent stalls. Each update
@@ -487,8 +491,8 @@ feedback immediately and restarts the three-batch check.
 
 On a revisit the client can raise the ordinary request cap after three
 consecutive fast batches that each take at most 7 ms and consist entirely
-of exact session references. Both markers must run on the same channel's
-event loop and the number of decoded records must match the batch size.
+of exact session references. The 7 ms check uses the full interval and
+requires the same event-loop and record-count checks.
 The additional request is bounded by the measured cost, 24 chunks per
 tick, three times the vanilla request and twice the latest batch size.
 Any literal, patch, disk reference or count mismatch ends this extra
@@ -546,6 +550,14 @@ The budget charges the measured stream delta after each batch. The server
 rounds **down** to whole chunks here. A shortfall can defer a batch. At
 most one estimated chunk of credit or debt carries over. A scheduling gap
 clears this balance and normally resets the rate to 12 KiB per tick.
+
+After a batch of at least two chunks averages at most 256 stream bytes
+per chunk, BBR can try a lower cost for the next tick's terrain budget.
+It halves the smoothed cost with a 512 B floor. This helps when small
+revisit references follow large literals. The batch must drain by the
+next tick with UDP progress, no native backlog or interaction hold,
+RTT at most 5 ms and mean tick time below 35 ms. The smoothed estimate
+and congestion window calculation stay unchanged.
 
 During [steady flight](#flight-deferral), adjacent strips of terrain may
 arrive 2–8 ticks apart. Keeping the previous rate up to 32 KiB per tick
