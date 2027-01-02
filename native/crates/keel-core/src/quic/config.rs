@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use quinn::congestion::{BbrConfig, CubicConfig, NewRenoConfig};
+use quinn::congestion::{CubicConfig, NewRenoConfig};
 use quinn::{IdleTimeout, TransportConfig, VarInt};
 
 use super::QuicError;
@@ -77,7 +77,7 @@ impl TransportSettings {
             Congestion::Cubic => {
                 config.congestion_controller_factory(Arc::new(CubicConfig::default()))
             }
-            Congestion::Bbr => config.congestion_controller_factory(Arc::new(BbrConfig::default())),
+            Congestion::Bbr => config.congestion_controller_factory(Arc::new(super::bbr::PathBbr)),
             Congestion::NewReno => {
                 config.congestion_controller_factory(Arc::new(NewRenoConfig::default()))
             }

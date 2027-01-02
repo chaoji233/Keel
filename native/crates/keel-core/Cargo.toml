@@ -12,6 +12,7 @@ publish.workspace = true
 bytes.workspace = true
 log.workspace = true
 quinn.workspace = true
+quinn-proto.workspace = true
 rcgen.workspace = true
 ring.workspace = true
 rustls.workspace = true

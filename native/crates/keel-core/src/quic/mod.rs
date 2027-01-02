@@ -10,6 +10,7 @@
 //! active man-in-the-middle relies on Minecraft's own login encryption, which Keel
 //! keeps in place. See `docs/protocol.md` for the security discussion.
 
+mod bbr;
 mod client;
 mod config;
 mod connection;

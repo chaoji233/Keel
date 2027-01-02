@@ -330,6 +330,7 @@ dependencies = [
  "bytes",
  "log",
  "quinn",
+ "quinn-proto",
  "rcgen",
  "ring",
  "rustls",
