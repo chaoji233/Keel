@@ -8,6 +8,7 @@ public final class ChunkStats {
     public int originalAnvilSize() { return originalAnvilSize; }
 
     private volatile long packets;
+    private long lastNonSessionPacket;
     private volatile long blocks;
     private volatile long hits;
     private volatile long persistentHits;
@@ -30,6 +31,7 @@ public final class ChunkStats {
     public long peakTransformNanos() { return peakTransformNanos; }
 
     void record(int count, int references, int persistent, int patches, int delta, int bytes) {
+        if (references != count || persistent != 0 || patches != 0) lastNonSessionPacket = packets + 1;
         blocks += count;
         hits += references;
         persistentHits += persistent;
@@ -50,6 +52,11 @@ public final class ChunkStats {
 
     public long packets() {
         return packets;
+    }
+
+    /** Both markers must run on the decoder's event loop. Reject missing or extra records. */
+    public boolean allSessionHits(long before, int count) {
+        return count > 0 && packets - before == count && lastNonSessionPacket <= before;
     }
 
     public long blocks() {

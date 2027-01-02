@@ -3,6 +3,7 @@ package dev.keel.mc.mixin;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dev.keel.core.chunk.ChunkBatchDemand;
 import dev.keel.netty.chunk.ChunkCache;
+import dev.keel.netty.chunk.ChunkStats;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,10 +17,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class ChunkBatchMixin {
     @Unique private final ChunkBatchDemand keel$demand = new ChunkBatchDemand();
     @Unique private long keel$batchStart;
+    @Unique private ChunkStats keel$batchStats;
+    @Unique private long keel$batchPackets;
 
     @Inject(method = "handleChunkBatchStart", at = @At("HEAD"))
     private void keel$startBatch(CallbackInfo ci) {
         keel$batchStart = System.nanoTime();
+        var connection = ((ClientPacketListener) (Object) this).getConnection();
+        var channel = ((ConnectionAccessor) connection).keel$channel();
+        // An off-loop marker can arrive after Netty has already decoded the next batch.
+        keel$batchStats = channel != null && channel.eventLoop().inEventLoop() ? ChunkCache.stats(channel) : null;
+        if (keel$batchStats != null) keel$batchPackets = keel$batchStats.packets();
     }
 
     @ModifyExpressionValue(method = "handleChunkBatchFinished", at = @At(value = "INVOKE",
@@ -29,7 +37,11 @@ abstract class ChunkBatchMixin {
         keel$batchStart = 0;
         var connection = ((ClientPacketListener) (Object) this).getConnection();
         var channel = ((ConnectionAccessor) connection).keel$channel();
-        if (start == 0 || channel == null || ChunkCache.stats(channel) == null) return vanilla;
-        return keel$demand.update(vanilla, packet.batchSize(), System.nanoTime() - start);
+        var stats = channel == null ? null : ChunkCache.stats(channel);
+        boolean revisit = stats != null && stats == keel$batchStats && channel.eventLoop().inEventLoop()
+                && stats.allSessionHits(keel$batchPackets, packet.batchSize());
+        keel$batchStats = null;
+        long elapsed = start == 0 || stats == null ? 0 : System.nanoTime() - start;
+        return keel$demand.update(vanilla, packet.batchSize(), elapsed, revisit);
     }
 }

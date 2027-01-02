@@ -131,19 +131,40 @@ class TerrainPredictionTest {
     }
 
     @Test
+    void batchMarkersRequireExactSessionHitsAndMatchingRecordCounts() {
+        ChunkStats stats = new ChunkStats();
+        stats.record(4, 3, 0, 1, 0, 0);
+        stats.record(4, 4, 1, 0, 0, 0);
+        assertFalse(stats.allSessionHits(1, 1));
+        long start = stats.packets();
+        assertFalse(stats.allSessionHits(start, 0));
+        stats.record(4, 4, 0, 0, 0, 0);
+        stats.record(5, 5, 0, 0, 0, 0);
+        assertTrue(stats.allSessionHits(start, 2));
+        assertFalse(stats.allSessionHits(start, 1));
+        assertFalse(stats.allSessionHits(start, 3));
+        assertFalse(stats.allSessionHits(1, 3));
+        stats.record(4, 3, 0, 1, 0, 0);
+        assertFalse(stats.allSessionHits(start, 3));
+    }
+
+    @Test
     void revisitsRespectChangedBytesAndKeepTheNextLoginSnapshot() {
         for (boolean compact : new boolean[]{false, true}) {
             try (Session session = new Session(true, true)) {
                 byte[] data = packet(compact, 3, 7, 37);
                 session.exchange(data, compact);
+                assertFalse(session.received.allSessionHits(0, 1));
                 int entries = session.snapshot.entries().size();
                 assertTrue(entries > 0);
                 byte[] repeat = session.exchange(data, compact);
                 assertNotEquals(0, repeat[COUNT] & (ChunkCache.REVISIT >>> 8));
+                assertTrue(session.received.allSessionHits(1, 1));
                 assertEquals(entries, session.snapshot.entries().size());
                 data[data.length - 4] ^= 1;
                 byte[] changed = session.exchange(data, compact);
                 assertEquals(0, changed[COUNT] & (ChunkCache.REVISIT >>> 8));
+                assertFalse(session.received.allSessionHits(2, 1));
                 assertTrue(session.exchange(data, compact).length < changed.length);
             }
         }

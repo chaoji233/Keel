@@ -35,6 +35,31 @@ class ChunkBatchDemandTest {
         assertEquals(24, demand.update(24, 8, 800_000));
     }
 
+    @Test void exactRevisitsCanOutgrowColdHistoryWithoutExtrapolatingTinyBatches() {
+        assertEquals(8, demand.update(8, 12, 1_200_000, true));
+        assertEquals(8, demand.update(8, 12, 1_200_000, true));
+        assertEquals(24, demand.update(8, 12, 1_200_000, true));
+        assertEquals(24, demand.update(12, 24, 2_400_000, true));
+        assertEquals(18, demand.update(6, 12, 1_200_000, true));
+        assertEquals(16, demand.update(8, 2, 200_000, true));
+        assertEquals(20, demand.update(8, 12, 4_200_000, true));
+    }
+
+    @Test void mixedExpensiveAndInvalidBatchesEndTheRevisitProbe() {
+        for (int i = 0; i < 3; i++) demand.update(8, 12, 1_200_000, true);
+        assertEquals(16, demand.update(8, 12, 1_200_000, false));
+        assertEquals(16, demand.update(8, 12, 1_200_000, true));
+        assertEquals(16, demand.update(8, 12, 1_200_000, true));
+        assertEquals(24, demand.update(8, 12, 1_200_000, true));
+        assertEquals(16, demand.update(8, 24, 7_200_000, true));
+        assertEquals(16, demand.update(8, 12, 1_200_000, true));
+        assertEquals(8, demand.update(8, 12, 12_000_000, true));
+        assertEquals(8, demand.update(8, 12, 1_200_000, true));
+        assertEquals(8, demand.update(8, 12, 0, true));
+        assertEquals(8, demand.update(8, 12, 1_200_000, true));
+        assertEquals(8, demand.update(8, 12, 1_200_000, true));
+    }
+
     @Test void slowOrMalformedBatchesImmediatelyRestoreVanillaFeedback() {
         for (int i = 0; i < 6; i++) demand.update(8, 8, 800_000);
         assertEquals(6, demand.update(6, 8, 30_000_000));
