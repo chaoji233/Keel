@@ -211,9 +211,10 @@ buffers and other game memory. Minecraft still decides which chunks to unload.
 | Feature | Minecraft | Transport | Requirements |
 |---|---|---|---|
 | [Receive batching](architecture.md#quic-data-path) | All supported versions | QUIC | Automatic. Only joins fragments already available, even with `network.batchSmallWrites=false`. |
+| [Small-window recovery](architecture.md#bbr-after-a-path-change) | All supported versions | QUIC | The sender uses `network.congestion=bbr`. Independent of chunk prioritization. |
 | [Short score updates](protocol.md#sparse-updates) | 1.17 and later | QUIC at login | Both peers support short updates and enable `compression.play`. A session that switches to TCP keeps this feature. |
-| [Larger client batch requests](architecture.md#batch-pacing) | 1.20.2 and later | QUIC or Keel TCP | Both peers negotiate the cache with `chunkCache.enabled=true`. The client must receive three consecutive fast batches. |
-| [RTT baseline adjustment for terrain](architecture.md#batch-pacing) | 1.20.2 and later | QUIC | Server uses `network.congestion=bbr` and `chunks.prioritize=true`. Applies after a sustained increase in latency. |
+| [Larger client batch requests](architecture.md#batch-pacing) | 1.20.2 and later | QUIC or Keel TCP | Both peers negotiate the cache with `chunkCache.enabled=true`. Three consecutive fast batches qualify. Exact session hits can qualify for a higher limit. |
+| [Adaptive terrain budget](architecture.md#batch-pacing) | 1.20.2 and later | QUIC | Server uses `network.congestion=bbr` and `chunks.prioritize=true`. Adjusts to sustained RTT increases and probes for spare capacity on short paths. |
 | [Deferred unload retries](architecture.md#unload-retries-on-121-and-1211) | 1.21 and 1.21.1 only | QUIC or Keel TCP | Server enables `chunks.prioritize`. A Keel tracking request activates the limit for 40 ticks in that level. |
 
 Setting `chunks.prioritize=false` on the server disables server pacing and

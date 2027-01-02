@@ -95,6 +95,25 @@ before crossing JNI. Single fragments and larger groups go directly to the
 listener, one fragment at a time. The reader never waits for a second fragment.
 This receive path runs independently of `network.batchSmallWrites`.
 
+### BBR after a path change
+
+Quinn can retain a low minimum RTT from login after the path becomes
+slower. Its BBR window can then stay near four datagrams. On all supported
+versions, Keel checks for a window below 16 path MTUs and a smoothed RTT
+of at least 50 ms and at least four times the minimum. RTT samples must
+stay within an 8 ms range.
+
+Each round requires a full window of acknowledged bytes, an ACK for a
+packet sent since the round began and at least one RTT. Starting with
+the third round, Keel adds one MTU per round to the current BBR window,
+up to a combined 16 MTUs. A larger window from BBR is never capped.
+Loss, ECN, an MTU change, unstable RTT, a round lasting over three times
+the lowest observed RTT or a recovered window clears the extra allowance.
+Quinn continues to process every congestion event. This transport check
+runs independently of [terrain pacing](#batch-pacing).
+
+### Channel flow control
+
 The channel copies borrowed JNI buffers before returning from native callbacks.
 Its Netty event loop serializes session operations and pipeline events, including
 manual reads while auto-read is disabled. Transport statistics can be read
@@ -465,6 +484,15 @@ capped at 20 chunks per tick. A sample at or above the cost threshold,
 an invalid sample or a vanilla rate of at least 20 restores vanilla
 feedback immediately and restarts the three-batch check.
 
+On a revisit the client can raise the ordinary request cap after three
+consecutive fast batches that each take at most 7 ms and consist entirely
+of exact session references. Both markers must run on the same channel's
+event loop and the number of decoded records must match the batch size.
+The additional request is bounded by the measured cost, 24 chunks per
+tick, three times the vanilla request and twice the latest batch size.
+Any literal, patch, disk reference or count mismatch ends this extra
+allowance. Server limits still apply.
+
 `BatchFeedback` tracks the last 16 batch starts. Pressure builds when mean
 tick time reaches 45 ms or batches are outstanding and the smoothed ACK
 time exceeds the threshold. The pressure counter rises by one per busy tick,
@@ -551,18 +579,25 @@ While a learned baseline exists, the local rate can grow by at most 25%
 per tick. The congestion window still caps every grant.
 
 A steady external queue can resemble a route change. The maximum number
-of outstanding batches still uses the original path minimum. QUIC itself,
-interaction pacing and the pacer's bandwidth estimate also continue to use
-the original path statistics.
+of outstanding batches still uses the original path minimum. Interaction
+pacing and the pacer's bandwidth estimate also use the original path
+statistics. The learned baseline never changes Quinn's RTT samples.
 
 Below 30 ms of adjusted delay the rate can grow when a batch used at least
-70% of its budget. Only delays under 18 ms before the jitter discount permit
-a probe larger than 3.5%, including doubling below 10 ms on the original
-baseline. Above 45 ms of adjusted delay the rate falls, with a larger
-cut above 75 ms. After a cut
-the scheduler waits one smoothed RTT for feedback. These thresholds
-limit how much terrain the game puts ahead of play packets. QUIC still
-controls retransmissions and all packet transmission.
+70% of its budget. On the original baseline, the normal increase is 100%
+below 10 ms, 10% below 18 ms and 3.5% otherwise, using delay before the
+jitter discount. Above 45 ms of adjusted delay the rate falls, with a
+larger cut above 75 ms. After a cut the scheduler waits one smoothed RTT
+for feedback.
+
+On a short path, serializing a batch can account for most of the extra
+delay. If the batch drains before the next tick, the server can try 125%
+of the smaller of the previous rate and the bytes used, capped at 32 KiB
+per tick. It keeps the larger of this and the normal increase. This
+requires UDP progress, no outstanding batches, no native backlog or
+interaction hold, and no learned baseline. The minimum RTT must be at
+most 5 ms, smoothed RTT below 25 ms and mean tick time below 35 ms.
+The same growth conditions, cooldown and shared budget still apply.
 
 Vanilla acknowledges whole batches. To limit the queue in front of
 interactive traffic, Keel defers new batches at the minimum observed RTT

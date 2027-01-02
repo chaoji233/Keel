@@ -5,13 +5,14 @@
 ### Performance
 
 - Clients with persistent terrain caching enabled compare newly received ranges directly and defer content ID calculation to the disk worker when merging snapshots.
-- On Minecraft 1.20.2 and later, clients using the negotiated chunk cache can request larger batches after three fast batches in a row. The first adjustment uses those fast batches to recover from a slow login on QUIC and Keel TCP.
+- On Minecraft 1.20.2 and later, clients using the chunk cache can request larger batches after three fast batches in a row. This helps recover from a slow login. Revisiting unchanged terrain can raise the limit further on QUIC and Keel TCP.
+- On low-latency QUIC connections using BBR, servers on Minecraft 1.20.2 and later can increase terrain throughput more quickly when the client acknowledges a batch before the next tick.
 - On Minecraft 1.17 and later, compatible peers with `compression.play` enabled at QUIC login can send short scoreboard changes as compact updates. Every score still arrives in order.
 - Keel groups QUIC fragments that are already available to reduce calls into Java. Ordinary packets also skip unnecessary buffer operations during decoding.
 
 ### Fixed
 
-- Fixed slow terrain loading after a sustained increase in latency on QUIC connections using BBR. On Minecraft 1.20.2 and later, the server can adjust both its terrain budget and its batch acknowledgement timing without increasing the number of outstanding batches allowed.
+- After a sustained increase in latency, QUIC senders using BBR can probe for more capacity if the congestion window stays unusually small. On Minecraft 1.20.2 and later, the server also adjusts terrain pacing and batch acknowledgement timing while retaining the limit on outstanding batches.
 - On Minecraft 1.21 and 1.21.1, repeated chunk unload attempts could consume the rest of a server tick. With `chunks.prioritize` enabled, the server defers repeat attempts during active chunk tracking while still processing mandatory work.
 
 See [performance features by version](docs/configuration.md#performance-features-by-version) for settings and transport requirements.
