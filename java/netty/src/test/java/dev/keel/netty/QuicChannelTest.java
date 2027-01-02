@@ -738,33 +738,36 @@ class QuicChannelTest {
             }
         };
         try (ServerSocket tcp = new ServerSocket(0, 1, host);
-             QuicServer server = QuicServer.bind(host, tcp.getLocalPort(), "cubic",
+             QuicServer server = QuicServer.bind(host, 0, "cubic",
                      QuicChannel.acceptor(loops, new InetSocketAddress(host, tcp.getLocalPort()), init,
                              KeelConfig.load(file)))) {
-            verifyTcp(tcp, server.port());
+            verifyTcp(tcp, server.port(), dir);
             assertEquals(0, accepted.get());
         }
     }
 
     @Test
-    void refusedStreamFallsBackWithoutSendingHelloOverTcp() throws Exception {
+    void refusedStreamFallsBackWithoutSendingHelloOverTcp(@TempDir Path dir) throws Exception {
         try (ServerSocket tcp = new ServerSocket(0, 1, host);
-             QuicServer refused = QuicServer.bind(host, tcp.getLocalPort(), "cubic", (c, h, p) -> null)) {
-            verifyTcp(tcp, refused.port());
+             QuicServer refused = QuicServer.bind(host, 0, "cubic", (c, h, p) -> null)) {
+            verifyTcp(tcp, refused.port(), dir);
         }
     }
 
     @Test
-    void silentUdpFallsBackToVanilla() throws Exception {
+    void silentUdpFallsBackToVanilla(@TempDir Path dir) throws Exception {
         try (ServerSocket tcp = new ServerSocket(0, 1, host);
-             DatagramSocket silent = new DatagramSocket(tcp.getLocalPort(), host)) {
-            verifyTcp(tcp, silent.getLocalPort());
+             DatagramSocket silent = new DatagramSocket(0, host)) {
+            verifyTcp(tcp, silent.getLocalPort(), dir);
         }
     }
 
-    private void verifyTcp(ServerSocket tcp, int port) throws Exception {
+    private void verifyTcp(ServerSocket tcp, int quicPort, Path dir) throws Exception {
+        // The ephemeral TCP port may already belong to an unrelated UDP listener.
+        Path file = dir.resolve("client.properties");
+        Files.write(file, java.util.Collections.singletonList("quic.port=" + quicPort));
         tcp.setSoTimeout(5000);
-        Channel client = connect(port, ch -> {}).sync().channel();
+        Channel client = connect(tcp.getLocalPort(), ch -> {}, KeelConfig.load(file)).sync().channel();
         try (Socket peer = tcp.accept()) {
             peer.setSoTimeout(5000);
             assertInstanceOf(NioSocketChannel.class, client);
