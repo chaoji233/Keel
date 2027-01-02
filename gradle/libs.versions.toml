@@ -1,6 +1,6 @@
 [versions]
 junit = "5.13.4"
-netty = "4.1.97.Final" # the version bundled with Minecraft 1.21.1
+netty = "4.2.22.Final" # the version bundled with Minecraft 1.21.1
 fabric-loom = "1.20.1"
 moddev = "2.0.139"
 
