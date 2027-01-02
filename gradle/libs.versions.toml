@@ -2,7 +2,7 @@
 junit = "5.13.4"
 netty = "4.1.97.Final" # the version bundled with Minecraft 1.21.1
 fabric-loom = "1.20.1"
-moddev = "2.0.139"
+moddev = "2.0.151"
 
 [libraries]
 jsvg = { module = "com.github.weisj:jsvg", version = "2.0.0" }
