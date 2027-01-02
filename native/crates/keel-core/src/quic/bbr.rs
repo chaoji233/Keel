@@ -161,3 +161,111 @@ impl Controller for Sender {
         self
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MTU: u64 = 1452;
+    const RTT: Duration = Duration::from_millis(85);
+    const MIN: Duration = Duration::from_micros(100);
+
+    fn sender(packets: u64) -> Sender {
+        let mut config = BbrConfig::default();
+        config.initial_window(packets * MTU);
+        Sender {
+            bbr: Bbr::new(Arc::new(config), 1452),
+            mtu: MTU,
+            probe: None,
+        }
+    }
+
+    fn probing(now: Instant) -> Sender {
+        let mut path = sender(4);
+        for i in 0..=3 {
+            let ack = now + i * RTT;
+            path.observe(ack, ack - RTT, path.window(), RTT, MIN);
+        }
+        assert_eq!(path.window(), 5 * MTU);
+        path
+    }
+
+    #[test]
+    fn growth_requires_new_flights_and_is_bounded() {
+        let now = Instant::now();
+        let mut path = sender(4);
+        for i in 0..=20u32 {
+            let ack = now + i * RTT;
+            let window = path.window();
+            for _ in 0..window / MTU {
+                path.observe(ack, ack - RTT, MTU, RTT, MIN);
+            }
+            let expected = (4 + u64::from(i.saturating_sub(2))).min(16) * MTU;
+            assert_eq!(path.window(), expected);
+            assert_eq!(path.metrics().congestion_window, expected);
+        }
+    }
+
+    #[test]
+    fn delayed_acks_and_sparse_traffic_cannot_start_a_probe() {
+        for (rtt, min, bytes, delay) in [
+            (RTT, MIN, MTU * 4, RTT * 6),
+            (RTT, MIN, 100, RTT),
+            (RTT, RTT / 2, MTU * 4, RTT),
+            (RTT / 2, MIN, MTU * 4, RTT / 2),
+        ] {
+            let mut path = sender(4);
+            let now = Instant::now();
+            for i in 0..=12 {
+                let ack = now + i * rtt;
+                path.observe(ack, ack - delay, bytes, rtt, min);
+                assert_eq!(path.window(), 4 * MTU);
+            }
+        }
+    }
+
+    #[test]
+    fn changing_path_or_idle_period_withdraws_the_probe() {
+        let now = Instant::now();
+        for sign in [1, -1] {
+            let mut path = probing(now);
+            for i in 1..=3 {
+                let sample = Duration::from_millis((85i64 + sign * i * 3).unsigned_abs());
+                path.observe(now + 4 * RTT, now + 3 * RTT, MTU, sample, MIN);
+            }
+            assert_eq!(path.window(), path.bbr.window());
+        }
+        let mut path = probing(now);
+        path.on_sent(now + RTT * 7, MTU, 42);
+        assert_eq!(path.window(), path.bbr.window());
+        let mut path = probing(now);
+        path.on_mtu_update(1200);
+        assert_eq!(path.window(), path.bbr.window());
+    }
+
+    #[test]
+    fn loss_or_ecn_immediately_restores_the_original_window() {
+        let now = Instant::now();
+        for (persistent, lost) in [(false, 0), (false, MTU), (true, MTU)] {
+            let mut path = probing(now);
+            path.on_congestion_event(now + 4 * RTT, now + 3 * RTT, persistent, lost);
+            assert_eq!(path.window(), path.bbr.window());
+            path.observe(now + 5 * RTT, now + 4 * RTT, MTU * 4, RTT, MIN);
+            assert_eq!(path.window(), path.bbr.window());
+        }
+    }
+
+    #[test]
+    fn a_recovered_bbr_window_clears_all_probe_credit() {
+        let now = Instant::now();
+        let mut path = probing(now);
+        path.bbr = sender(12).bbr;
+        assert_eq!(path.window(), 13 * MTU);
+        path.bbr = sender(4).bbr;
+        assert_eq!(path.window(), 5 * MTU);
+        path.bbr = sender(32).bbr;
+        path.on_end_acks(now + 4 * RTT, 0, true, None);
+        assert_eq!(path.window(), 32 * MTU);
+        assert!(path.probe.is_none());
+    }
+}
