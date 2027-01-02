@@ -8,7 +8,10 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.CorruptedFrameException;
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Random;
+import java.util.zip.CRC32;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -53,6 +56,41 @@ class TerrainSelectionTest {
         assertTrue(latest.identifier().isReadOnly());
         assertEquals(fromDisk.identifier(), latest.at(cell).identifier());
         assertFalse(selection.contains(new TerrainRange(cell, range(4096))));
+    }
+
+    @Test
+    void collidingContentKeysStillMatchOnlyExactLiterals() {
+        // A payload followed by its little-endian CRC has a fixed CRC residue.
+        CRC32 crc = new CRC32();
+        byte[][] literals = new byte[32][];
+        for (int i = 0; i < literals.length; i++) {
+            byte[] data = literals[i] = range(512);
+            crc.reset();
+            crc.update(data, 0, data.length - 4);
+            ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(data.length - 4, (int) crc.getValue());
+            crc.update(data, data.length - 4, 4);
+            assertEquals(0x2144df1cL, crc.getValue());
+            assertFalse(selection.contains(new TerrainRange(cell, data)));
+            selection.remember(cell, data);
+        }
+        for (byte[] data : literals) {
+            assertTrue(selection.contains(new TerrainRange(cell, data.clone())));
+            selection.remember(cell, data.clone());
+        }
+        assertEquals(literals.length, selection.entries().size());
+    }
+
+    @Test
+    void uniformPrefixAndPartialWordCountTowardsTheAdmissionThreshold() {
+        byte[] data = new byte[256];
+        // The repeated prefix represents one bucket. Fifteen different
+        // trailing words first diverge on the final byte of a word.
+        for (int i = 1; i <= 14; i++) data[data.length - 4 * i + 3] = (byte) i;
+        selection.remember(cell, data);
+        assertTrue(selection.entries().isEmpty());
+        data[data.length - 4 * 15 + 3] = 15;
+        selection.remember(cell, data);
+        assertEquals(1, selection.entries().size());
     }
 
     @Test
