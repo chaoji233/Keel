@@ -9,6 +9,8 @@ use quinn_proto::RttEstimator;
 
 pub(super) struct PathBbr;
 
+const MAX_PROBE_PACKETS: u64 = 16;
+
 impl ControllerFactory for PathBbr {
     fn build(self: Arc<Self>, _now: Instant, mtu: u16) -> Box<dyn Controller> {
         Box::new(Sender {
@@ -28,49 +30,52 @@ struct Sender {
 
 #[derive(Clone)]
 struct Probe {
-    base: Duration,
+    low: Duration,
+    high: Duration,
     start: Instant,
     acked: u64,
     rounds: u8,
-    window: u64,
 }
 
 impl Sender {
     fn observe(&mut self, now: Instant, sent: Instant, bytes: u64, rtt: Duration, min: Duration) {
-        let window = self.bbr.window();
         // Quinn's BBR can settle at four datagrams when its BDP estimate
         // still uses a near-zero login RTT. Leave ordinary paths alone.
-        if window >= self.mtu * 16 || rtt < Duration::from_millis(50) || min > rtt / 4 {
-            self.probe = None;
-            return;
-        }
-        let probe = self.probe.get_or_insert(Probe {
-            base: rtt,
-            start: now,
-            acked: 0,
-            rounds: 0,
-            window: 0,
-        });
-        if rtt.abs_diff(probe.base) > Duration::from_millis(8)
-            || now.duration_since(probe.start) > rtt * 3
+        if self.bbr.window() >= self.mtu * MAX_PROBE_PACKETS
+            || rtt < Duration::from_millis(50)
+            || min > rtt / 4
         {
             self.probe = None;
             return;
         }
-        probe.base = probe.base.min(rtt);
+        let current = self.window();
+        let probe = self.probe.get_or_insert(Probe {
+            low: rtt,
+            high: rtt,
+            start: now,
+            acked: 0,
+            rounds: 0,
+        });
+        probe.low = probe.low.min(rtt);
+        probe.high = probe.high.max(rtt);
+        if probe.high - probe.low > Duration::from_millis(8)
+            || now.duration_since(probe.start) > probe.low * 3
+        {
+            self.probe = None;
+            return;
+        }
         probe.acked += bytes;
         // Require a full flight and an ACK for a packet sent after the last
         // step. A train of delayed ACKs cannot buy consecutive increments.
-        let current = window.max(probe.window);
-        if sent < probe.start || probe.acked < current || now.duration_since(probe.start) < rtt {
+        if sent < probe.start
+            || probe.acked < current
+            || now.duration_since(probe.start) < probe.high
+        {
             return;
         }
         probe.start = now;
         probe.acked = 0;
         probe.rounds = probe.rounds.saturating_add(1);
-        if probe.rounds >= 3 {
-            probe.window = (current + self.mtu).min(16 * self.mtu);
-        }
     }
 }
 
@@ -80,7 +85,7 @@ impl Controller for Sender {
         if self
             .probe
             .as_ref()
-            .is_some_and(|p| now.duration_since(p.start) > p.base * 3)
+            .is_some_and(|p| now.duration_since(p.start) > p.low * 3)
         {
             self.probe = None;
         }
@@ -106,6 +111,9 @@ impl Controller for Sender {
         largest: Option<u64>,
     ) {
         self.bbr.on_end_acks(now, in_flight, app_limited, largest);
+        if self.bbr.window() >= MAX_PROBE_PACKETS * self.mtu {
+            self.probe = None;
+        }
     }
 
     fn on_congestion_event(
@@ -127,9 +135,14 @@ impl Controller for Sender {
     }
 
     fn window(&self) -> u64 {
-        self.bbr
-            .window()
-            .max(self.probe.as_ref().map_or(0, |p| p.window))
+        let window = self.bbr.window();
+        let Some(probe) = &self.probe else {
+            return window;
+        };
+        // Start probing after three full flights. Keep only the increments,
+        // never a previous window that could mask a reduction by BBR.
+        let extra = u64::from(probe.rounds.saturating_sub(2)) * self.mtu;
+        window + extra.min((MAX_PROBE_PACKETS * self.mtu).saturating_sub(window))
     }
 
     fn metrics(&self) -> ControllerMetrics {
