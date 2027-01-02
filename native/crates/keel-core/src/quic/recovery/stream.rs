@@ -58,6 +58,26 @@ impl Stream {
 
 // Cumulative progress is advisory. Losing a datagram only delays reclamation.
 const REPORT_INTERVAL: u64 = 64 << 10;
+const READ_BATCH: usize = 16 << 10;
+
+// Only join fragments Quinn returned in the same poll. A single packet takes
+// the borrowed path, and a large fragment never grows the scratch allocation.
+fn deliver(chunks: &[Bytes], scratch: &mut Vec<u8>, events: &dyn ConnectionEvents) -> usize {
+    let size = chunks.iter().map(Bytes::len).sum();
+    if chunks.len() == 1 || size > READ_BATCH {
+        for chunk in chunks {
+            events.on_data(chunk);
+        }
+    } else {
+        scratch.clear();
+        scratch.reserve(size);
+        for chunk in chunks {
+            scratch.extend_from_slice(chunk);
+        }
+        events.on_data(scratch);
+    }
+    size
+}
 
 async fn read(
     connection: &Connection,
@@ -66,11 +86,15 @@ async fn read(
     events: &dyn ConnectionEvents,
 ) -> CloseReason {
     let mut reported = *received;
+    let mut chunks = [const { Bytes::new() }; 8];
+    let mut scratch = Vec::new();
     loop {
-        match recv.read_chunk(usize::MAX, true).await {
-            Ok(Some(chunk)) => {
-                events.on_data(&chunk.bytes);
-                *received += chunk.bytes.len() as u64;
+        match recv.read_chunks(&mut chunks).await {
+            Ok(Some(count)) => {
+                let ready = &mut chunks[..count];
+                *received += deliver(ready, &mut scratch, events) as u64;
+                // Release the backing UDP buffers before waiting for more data.
+                ready.fill(Bytes::new());
                 if *received - reported >= REPORT_INTERVAL {
                     reported = *received;
                     let _ =
@@ -147,5 +171,48 @@ impl Writer {
                 None => return CloseReason::Local,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Sink(Mutex<Vec<Vec<u8>>>);
+
+    impl ConnectionEvents for Sink {
+        fn on_data(&self, data: &[u8]) {
+            self.0.lock().unwrap().push(data.to_vec());
+        }
+
+        fn on_closed(&self, _: &CloseReason) {}
+    }
+
+    #[test]
+    fn only_coalesce_ready_fragments_within_the_copy_budget() {
+        let mut scratch = Vec::new();
+        let sink = Sink::default();
+        let a = Bytes::from_static(b"one");
+        let b = Bytes::from_static(b"two");
+        let large = Bytes::from(vec![42; READ_BATCH]);
+        assert_eq!(deliver(std::slice::from_ref(&a), &mut scratch, &sink), 3);
+        assert_eq!(scratch.capacity(), 0);
+        assert_eq!(deliver(&[a.clone(), b.clone()], &mut scratch, &sink), 6);
+        let capacity = scratch.capacity();
+        assert_eq!(
+            deliver(&[large.clone(), a.clone()], &mut scratch, &sink),
+            READ_BATCH + 3
+        );
+        assert_eq!(scratch.capacity(), capacity);
+        assert_eq!(deliver(&[b, a], &mut scratch, &sink), 6);
+        let calls = sink.0.into_inner().unwrap();
+        assert_eq!(calls.len(), 5);
+        assert_eq!(calls[0], b"one");
+        assert_eq!(calls[1], b"onetwo");
+        assert_eq!(calls[2], large);
+        assert_eq!(calls[3], b"one");
+        assert_eq!(calls[4], b"twoone");
     }
 }

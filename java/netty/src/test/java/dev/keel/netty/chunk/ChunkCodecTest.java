@@ -24,6 +24,20 @@ class ChunkCodecTest {
         client.finishAndReleaseAll();
     }
 
+    @Test void ordinaryPacketsBypassRestorationAndClearLegacySize() {
+        received.originalAnvilSize = 4096;
+        ByteBuf packet = Unpooled.buffer().writeByte(1).writeLong(42);
+        assertTrue(client.writeInbound(packet));
+        ByteBuf delivered = client.readInbound();
+        try {
+            assertSame(packet, delivered);
+            assertEquals(1, delivered.refCnt());
+            assertEquals(0, received.originalAnvilSize());
+        } finally {
+            delivered.release();
+        }
+    }
+
     private ByteBuf encode(byte[] data) {
         ByteBuf packet = Unpooled.directBuffer().writeShort(42).writeBytes(data).skipBytes(2);
         encoder.encode(packet, ChunkTestData.layout(packet), sent);

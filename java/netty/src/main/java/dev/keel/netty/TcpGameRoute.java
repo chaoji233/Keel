@@ -381,7 +381,8 @@ final class TcpGameRoute implements QuicChannel.Route {
     @Override public void receive(ByteBuf bytes) throws IOException {
         while (bytes.isReadable()) {
             if (!tcp || drainingQuic) {
-                if (bytes.readableBytes() >= 900) largeReads++;
+                // A single callback can now contain several full UDP payloads.
+                largeReads += TcpGameQuality.largeReads(bytes.readableBytes());
                 quicRx += bytes.readableBytes();
                 if (skipDuplicates(bytes)) return;
                 game.receive(bytes);

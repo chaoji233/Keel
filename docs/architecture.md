@@ -89,6 +89,12 @@ Minecraft packet handlers ↔ chunk cache ↔ play compression ↔ vanilla frami
                           ↔ one bidirectional QUIC stream
 ```
 
+The QUIC reader takes up to eight ordered fragments that are already available
+in one poll. It joins a group of at most 16 KiB in reusable scratch space
+before crossing JNI. Single fragments and larger groups go directly to the
+listener, one fragment at a time. The reader never waits for a second fragment.
+This receive path runs independently of `network.batchSmallWrites`.
+
 The channel copies borrowed JNI buffers before returning from native callbacks.
 Its Netty event loop serializes session operations and pipeline events, including
 manual reads while auto-read is disabled. Transport statistics can be read
@@ -628,8 +634,11 @@ per endpoint for cross-transport replay. The normal QUIC stream has no
 additional per-packet fields. Each peer sends one certificate fingerprint
 at setup. No standby TCP connection is maintained while QUIC is healthy.
 
-The client evaluates QUIC quality once a second. Five consecutive samples
-with high RTT, growing delay during a sustained download, a large send queue
+The client evaluates QUIC quality once a second. For download detection,
+it estimates the number of large reads from the byte count of each
+callback, since one callback can contain several QUIC fragments.
+Five consecutive samples with high RTT, growing delay during a
+sustained download, a large send queue
 or substantial recent loss can trigger a TCP test. When game data stops
 arriving, the client also checks existing UDP counters every 250 ms.
 Two or more intervals with outgoing traffic and no incoming bytes for

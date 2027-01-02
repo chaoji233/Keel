@@ -18,6 +18,11 @@ final class TcpGameQuality {
     private long lastProbe = Long.MIN_VALUE;
     private long switched, tcpRtt;
 
+    static int largeReads(int bytes) {
+        // Estimate MTU-sized reads in a coalesced callback. Ignore a small tail.
+        return bytes < 900 ? 0 : 1 + (bytes - 900) / 1452;
+    }
+
     void delivery(long bytes, int largeReads) {
         delivery = bytes;
         // A paced chunk download can saturate a shaped link without a large RTT spike.

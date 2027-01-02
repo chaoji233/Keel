@@ -42,17 +42,17 @@ final class PlayDecoder extends MessageToMessageDecoder<ByteBuf> {
         this.lastTag = lastTag;
     }
 
+    @Override public boolean acceptInboundMessage(Object message) {
+        if (!(message instanceof ByteBuf)) return false;
+        ByteBuf in = (ByteBuf) message;
+        int tag = in.isReadable() ? in.getUnsignedByte(in.readerIndex()) : -1;
+        return failed || (tag >= ENTITY && tag <= lastTag);
+    }
+
     @Override
     protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
-        if (failed) {
-            return;
-        }
-        int tag = in.isReadable() ? in.getUnsignedByte(in.readerIndex()) : -1;
-        if (tag < ENTITY || tag > lastTag) {
-            out.add(in.retain());
-            return;
-        }
-        in.skipBytes(1);
+        if (failed) return;
+        int tag = in.readUnsignedByte();
         ByteBuf packet = null;
         try {
             if (tag == ESCAPE) {

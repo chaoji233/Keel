@@ -38,6 +38,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(25)
 class TcpGameRouteTest {
+    @Test void coalescedDownloadsStillTriggerTheCapacityProbe() {
+        assertEquals(0, TcpGameQuality.largeReads(899));
+        assertEquals(1, TcpGameQuality.largeReads(900));
+        assertEquals(1, TcpGameQuality.largeReads(1452));
+        assertEquals(8, TcpGameQuality.largeReads(8 * 1400));
+        TcpGameQuality quality = new TcpGameQuality();
+        for (int i = 1; i <= 5; i++) {
+            quality.delivery(2 * 8192, 2 * TcpGameQuality.largeReads(8192));
+            assertEquals(i == 5, quality.sample(i, false, false, 45_000, 20_000, i * 16, 0, 0));
+        }
+        assertEquals(TcpGameQuality.BURST, quality.probeBytes());
+    }
+
     @Test void idleTrafficAloneCannotTriggerAnOutage() {
         TcpGameQuality quality = new TcpGameQuality();
         for (int i = 0; i < 10; i++) assertFalse(quality.stalled(i * 250, 500, 500, 30000));

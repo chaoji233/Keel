@@ -51,18 +51,18 @@ final class ChunkDecoder extends MessageToMessageDecoder<ByteBuf> {
         this.heightmaps = heightmaps;
     }
 
-    @Override
-    protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
-        if (failed) {
-            return;
-        }
+    @Override public boolean acceptInboundMessage(Object message) {
+        if (!(message instanceof ByteBuf)) return false;
+        ByteBuf in = (ByteBuf) message;
         stats.originalAnvilSize = 0;
         int start = in.readerIndex();
-        // VarInt -1 cannot be a vanilla packet ID.
-        if (in.readableBytes() < 5 || in.getInt(start) != -1 || in.getByte(start + 4) != 0x0f) {
-            out.add(in.retain());
-            return;
-        }
+        // Let Netty pass ordinary packets through without a retain/release pair.
+        return failed || (in.readableBytes() >= 5 && in.getInt(start) == -1 && in.getByte(start + 4) == 0x0f);
+    }
+
+    @Override
+    protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
+        if (failed) return;
         try {
             out.add(restore(ctx, in));
         } catch (RuntimeException error) {
