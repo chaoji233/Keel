@@ -17,6 +17,7 @@ public final class ChunkPacer {
     private int previousPending;
     private double egressPerTick;
     private int limitedTicks;
+    private long feedbackBaseMicros;
     private double cost;
     private int lastTick;
     private long lastBytes;
@@ -54,6 +55,11 @@ public final class ChunkPacer {
         return limitedTicks > 0;
     }
 
+    /** RTT reference for the batch ACK latency check after this tick's limit calculation. */
+    public long feedbackBaseMicros() {
+        return feedbackBaseMicros;
+    }
+
     public int limit(int tick, long wireBytes, long rttMicros, long minRttMicros, long window,
                      int pendingAcks, boolean interacting, long queued, long udpSent) {
         return limit(tick, wireBytes, rttMicros, minRttMicros, window, pendingAcks, interacting, queued, udpSent, 0);
@@ -83,6 +89,7 @@ public final class ChunkPacer {
             cost += 0.25 * (Math.max(MIN_COST, Math.min(MAX_COST, sample)) - cost);
         }
         lastCount = 0;
+        feedbackBaseMicros = minRttMicros;
         if (rttMicros <= 0 || window <= 0) {
             limitedTicks = 0;
             return Integer.MAX_VALUE;
@@ -94,8 +101,16 @@ public final class ChunkPacer {
         } else if (limitedTicks > 0) {
             limitedTicks--;
         }
-        int allowance = budget == null ? Integer.MAX_VALUE
-                : budget.limit(tick, used, rttMicros, base, cost, tickNanos, !interacting && queued == 0, progress);
+        int allowance = Integer.MAX_VALUE;
+        if (budget != null) {
+            boolean clearTransport = !interacting && queued == 0;
+            allowance = budget.limit(tick, used, rttMicros, base, cost, tickNanos, clearTransport, progress);
+            // Share the learned path delay with the ACK timer only. Keep the original
+            // in-flight cap even if a steady external queue looks like a route change.
+            if (clearTransport && minRttMicros > 0) {
+                feedbackBaseMicros = Math.max(minRttMicros, budget.learnedBaseMicros());
+            }
+        }
         // Two extra ticks cover client and server tick alignment without growing the queue with RTT.
         if (pendingAcks >= 2 + Math.ceil((double) base / TICK_MICROS)) {
             return 0;

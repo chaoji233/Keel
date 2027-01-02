@@ -113,6 +113,75 @@ class ChunkPacerTest {
     }
 
     @Test
+    void aConfirmedRouteChangeReleasesTheBatchPressureCap() {
+        ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
+        BatchFeedback feedback = new BatchFeedback();
+        long bytes = 0;
+        int sent = 0;
+        // A 110 ms batch ACK arrives before the third following tick. The old
+        // 0.1 ms path minimum would keep the four-chunk cap active throughout.
+        for (int tick = 0; tick < 32 && sent < 145; tick++) {
+            long now = tick * 50_000_000L;
+            if (tick >= 3) feedback.acknowledged(now - 40_000_000, 12);
+            int limit = bbr.limit(tick, bytes, 95_000, 100, 1 << 20, Math.min(tick, 2),
+                    false, 0, bytes);
+            int grant = feedback.limit(tick, limit, 145 - sent, 0, bbr.feedbackBaseMicros(), false);
+            int count = Math.min(145 - sent, Math.min(12, grant));
+            assertTrue(count > 0);
+            bbr.sent(tick, bytes, count);
+            feedback.sent(now);
+            bytes += 2560L * count;
+            sent += count;
+        }
+        assertEquals(145, sent);
+        assertEquals(95_000, bbr.feedbackBaseMicros());
+    }
+
+    private static ChunkPacer afterRouteChange() {
+        ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
+        for (int tick = 1; tick <= 24; tick++) {
+            long bytes = tick * 2048L;
+            assertTrue(bbr.limit(tick, bytes, 85_000, 1_000, 1 << 20, 1, false, 0, bytes) > 0);
+            if (tick <= 6) assertEquals(1_000, bbr.feedbackBaseMicros());
+            bbr.sent(tick, bytes, 1);
+        }
+        assertEquals(85_000, bbr.feedbackBaseMicros());
+        return bbr;
+    }
+
+    @Test
+    void learnedBaseStillLeavesSlowClientsSubjectToBatchPressure() {
+        ChunkPacer bbr = afterRouteChange();
+        BatchFeedback feedback = new BatchFeedback();
+        feedback.sent(0);
+        feedback.sent(50_000_000);
+        feedback.acknowledged(220_000_000, 12);
+        for (int tick = 1; tick <= 6; tick++) {
+            feedback.limit(tick, 12, 100, 0, bbr.feedbackBaseMicros(), false);
+        }
+        assertEquals(4, feedback.limit(7, 12, 100, 0, bbr.feedbackBaseMicros(), false));
+    }
+
+    @Test
+    void learnedFeedbackBaseCannotHideBacklogInteractionsOrStalls() {
+        ChunkPacer bbr = afterRouteChange();
+        long bytes = 25 * 2048L;
+        assertEquals(0, bbr.limit(25, bytes, 85_000, 1_000, 1 << 20, 3, false, 0, bytes));
+        bbr.limit(26, bytes, 85_000, 1_000, 1 << 20, 1, true, 0, bytes);
+        assertEquals(1_000, bbr.feedbackBaseMicros());
+        bbr.limit(27, bytes, 85_000, 1_000, 1 << 20, 1, false, 1, bytes);
+        assertEquals(1_000, bbr.feedbackBaseMicros());
+        bbr.limit(28, bytes, 70_000, 1_000, 1 << 20, 1);
+        assertEquals(70_000, bbr.feedbackBaseMicros());
+        bbr.limit(29, bytes, 180_000, 1_000, 1 << 20, 1);
+        assertEquals(70_000, bbr.feedbackBaseMicros());
+        bbr.limit(30, bytes, 85_000, 1_000, 0, 1);
+        assertEquals(1_000, bbr.feedbackBaseMicros());
+        bbr.limit(31, bytes, 85_000, 1_000, 1 << 20, 1);
+        assertEquals(1_000, bbr.feedbackBaseMicros());
+    }
+
+    @Test
     void periodicAckStallsDoNotEraseEvidenceOrExpandTheAckWindow() {
         ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
         long bytes = 0;

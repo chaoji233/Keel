@@ -145,7 +145,7 @@ abstract class PlayerChunkSenderMixin implements TrackedSender {
                     stats.rttMicros(), stats.minRttMicros(), stats.congestionWindow(), unacknowledgedBatches,
                     interacting, stats.queuedBytes(), stats.udpBytesSent(), tickNanos);
             keel$limit = keel$feedback.limit(keel$tick, limit, pendingChunks.size(), tickNanos,
-                    stats == null ? 0 : stats.minRttMicros(), interacting);
+                    stats == null ? 0 : keel$pacer.feedbackBaseMicros(), interacting);
             quic.setBandwidthLimited(stats != null && keel$pacer.bandwidthLimited()
                     && keel$feedback.allowExpensiveCompression() && !interacting);
         }

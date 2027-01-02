@@ -463,7 +463,9 @@ caps batches at eight chunks and at six it caps them at four. During
 interactions, pressure caps batches at two. The sender suppresses adaptive
 high compression during sustained pressure or interactions.
 
-QUIC allows 100 ms above the minimum path RTT. Keel TCP estimates the
+QUIC allows 100 ms above the minimum path RTT. When BBR learns a new
+terrain baseline as described below, the batch ACK timer uses that
+baseline with the same 100 ms margin. Keel TCP estimates the
 unloaded round trip from the login query, capped at 350 ms so that even
 a slow login leaves room below the 500 ms ACK sample ceiling. During
 ordinary loading it allows 100 ms above this estimate. Once the four-chunk
@@ -530,16 +532,18 @@ once per continuous run of scheduled ticks. All three conditions must hold.
 - There is no interaction hold or native send backlog. Either one resets
   an observation still in progress.
 
-The local and shared terrain budgets use the lowest smoothed RTT in that
-range as their baseline. Once learned, it can only fall. An interaction
-hold or native backlog temporarily restores the path minimum for delay
-calculations. A scheduling gap clears the learned baseline entirely.
+The local and shared terrain budgets and the batch ACK timer use the
+lowest smoothed RTT in that range as their baseline. Once learned, it can
+only fall. An interaction hold or native backlog temporarily restores the
+path minimum for all three checks. A scheduling gap clears the learned
+baseline entirely.
 While a learned baseline exists, the local rate can grow by at most 25%
 per tick. The congestion window still caps every grant.
 
-A steady external queue can resemble a route change. QUIC itself, the
-batch ACK limit, interaction pacing and the compression hint continue to
-use the original path statistics.
+A steady external queue can resemble a route change. The maximum number
+of outstanding batches still uses the original path minimum. QUIC itself,
+interaction pacing and the pacer's bandwidth estimate also continue to use
+the original path statistics.
 
 Below 30 ms of adjusted delay the rate can grow when a batch used at least
 70% of its budget. Only delays under 18 ms before the jitter discount permit

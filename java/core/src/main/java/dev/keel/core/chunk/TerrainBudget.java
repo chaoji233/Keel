@@ -33,6 +33,10 @@ final class TerrainBudget {
         this.pool = pool;
     }
 
+    long learnedBaseMicros() {
+        return terrainBase;
+    }
+
     int limit(int tick, long used, long rttMicros, long baseMicros, double cost) {
         return limit(tick, used, rttMicros, baseMicros, cost, 0, false, false);
     }

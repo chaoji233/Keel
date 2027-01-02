@@ -10,7 +10,7 @@
 
 ### Fixed
 
-- Fixed slow terrain loading after a sustained increase in latency on QUIC connections using BBR. On Minecraft 1.20.2 and later, the server can adjust its terrain pacing when the previous minimum latency is no longer representative.
+- Fixed slow terrain loading after a sustained increase in latency on QUIC connections using BBR. On Minecraft 1.20.2 and later, the server can adjust both its terrain budget and its batch acknowledgement timing without increasing the number of outstanding batches allowed.
 - On Minecraft 1.21 and 1.21.1, repeated chunk unload attempts could consume the rest of a server tick. With `chunks.prioritize` enabled, the server defers repeat attempts during active chunk tracking while still processing mandatory work.
 
 See [performance features by version](docs/configuration.md#performance-features-by-version) for settings and transport requirements.
