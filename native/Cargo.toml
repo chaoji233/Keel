@@ -25,7 +25,7 @@ rustls = { version = "0.23", default-features = false, features = ["logging", "r
 socket2 = "0.6"
 thiserror = "2"
 tokio = { version = "1.54", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.14", default-features = false }
 
 [workspace.lints.rust]
 missing_debug_implementations = "warn"
