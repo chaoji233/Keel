@@ -16,6 +16,37 @@ class TerrainBudgetTest {
     }
 
     @Test
+    void steadyFlightKeepsOnlyTheDrainedRateAcrossNearbyStrips() {
+        // The first batch after a long gap starts at 12 KiB. Two timely
+        // acknowledgements grow the rate to 48 KiB before the next strip.
+        TerrainBudget path = flyingBudget(true);
+        assertEquals(32, path.limit(20, 0, 1_000, 100, 1024, 0, true, true, 0, true));
+        // No intervening tick confirmed that this strip drained quickly.
+        assertEquals(12, path.limit(28, 0, 1_000, 100, 1024, 0, true, true, 0, true));
+    }
+
+    @Test
+    void aFlightGapRequiresRecentFastDeliveryAndAClearPathAtBothEnds() {
+        assertEquals(12, flyingBudget(false).limit(20, 0, 1_000, 100, 1024, 0, true, true, 0, true));
+        assertEquals(12, flyingBudget(true).limit(21, 0, 1_000, 100, 1024, 0, true, true, 0, true));
+        assertEquals(12, flyingBudget(true).limit(20, 0, 1_000, 100, 1024, 0, true, true, 0, false));
+        assertEquals(12, flyingBudget(true).limit(20, 0, 1_000, 100, 1024, 0, false, true, 0, true));
+        assertEquals(12, flyingBudget(true).limit(20, 0, 1_000, 100, 1024, 0, true, false, 0, true));
+        assertEquals(12, flyingBudget(true).limit(20, 0, 1_000, 100, 1024, 0, true, true, 1, true));
+        assertEquals(12, flyingBudget(true).limit(20, 0, 6_000, 100, 1024, 0, true, true, 0, true));
+        assertEquals(12, flyingBudget(true).limit(20, 0, 1_000, 100, 1024, 35_000_000, true, true, 0, true));
+    }
+
+    private static TerrainBudget flyingBudget(boolean progress) {
+        TerrainBudget path = new TerrainBudget(new TerrainPool());
+        path.limit(1, 0, 1_000, 100, 1024);
+        assertEquals(12, path.limit(10, 0, 1_000, 100, 1024, 0, true, true, 0, true));
+        assertEquals(24, path.limit(11, 12 << 10, 1_000, 100, 1024, 0, true, true, 0, true));
+        assertEquals(48, path.limit(12, 24 << 10, 1_000, 100, 1024, 0, true, progress, 0, true));
+        return path;
+    }
+
+    @Test
     void fastPathsRampUpOnlyWhenThePreviousBatchUsedTheBudget() {
         int count = budget.limit(1, 0, 51_000, 50_000, 6144);
         for (int tick = 2; tick <= 10; tick++) {
