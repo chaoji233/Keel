@@ -28,7 +28,7 @@ tasks.named<JavaCompile>(netty40.compileJavaTaskName) {
 }
 dependencies {
     add(netty40.implementationConfigurationName, project(":java:core"))
-    add(netty40.compileOnlyConfigurationName, "io.netty:netty-all:4.0.10.Final@jar")
+    add(netty40.compileOnlyConfigurationName, "io.netty:netty-all:4.2.22.Final@jar")
 }
 val netty40Jar by tasks.registering(Jar::class) {
     archiveClassifier = "netty40"
@@ -41,7 +41,7 @@ val legacyTest by sourceSets.creating
 configurations[legacyTest.implementationConfigurationName].extendsFrom(configurations.implementation.get())
 dependencies {
     add(legacyTest.implementationConfigurationName, netty40.output)
-    add(legacyTest.implementationConfigurationName, "io.netty:netty-all:4.0.10.Final@jar")
+    add(legacyTest.implementationConfigurationName, "io.netty:netty-all:4.2.22.Final@jar")
     add(legacyTest.implementationConfigurationName, platform(libs.junit.bom))
     add(legacyTest.implementationConfigurationName, libs.junit.jupiter)
     add(legacyTest.runtimeOnlyConfigurationName, libs.junit.launcher)
