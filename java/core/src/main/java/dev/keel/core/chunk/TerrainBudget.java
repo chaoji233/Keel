@@ -15,6 +15,8 @@ final class TerrainBudget {
     private static final long DECAY_MICROS_PER_TICK = 1_000;
     private static final long STABLE_RANGE_MICROS = 8_000;
     private static final int MIN_STABLE_SAMPLES = 6;
+    // At two blocks per tick a steady flyer crosses a chunk boundary every eight ticks.
+    private static final int FLIGHT_GAP_TICKS = 8;
 
     private final TerrainPool pool;
     private boolean initialized;
@@ -28,6 +30,7 @@ final class TerrainBudget {
     private long stableHigh;
     private int stableSamples;
     private long terrainBase;
+    private boolean fastFlight;
 
     TerrainBudget(TerrainPool pool) {
         this.pool = pool;
@@ -43,7 +46,14 @@ final class TerrainBudget {
 
     int limit(int tick, long used, long rttMicros, long baseMicros, double cost, long tickNanos,
               boolean clearTransport, boolean progress, int pendingAcks) {
+        return limit(tick, used, rttMicros, baseMicros, cost, tickNanos, clearTransport, progress, pendingAcks, false);
+    }
+
+    int limit(int tick, long used, long rttMicros, long baseMicros, double cost, long tickNanos,
+              boolean clearTransport, boolean progress, int pendingAcks, boolean steadyFlight) {
         long delay = rttMicros - baseMicros;
+        boolean clearFlight = steadyFlight && clearTransport && progress && pendingAcks == 0
+                && terrainBase == 0 && cooldown == 0 && TerrainPool.fastPath(rttMicros, tickNanos);
         if (!initialized) {
             // A short, unqueued login can carry a full vanilla batch. Never
             // grant this initial burst again after a stall or path change.
@@ -53,8 +63,11 @@ final class TerrainBudget {
             peakRtt = rttMicros;
             initialized = true;
         } else if (tick - lastTick != 1) {
-            // A gap can include recovery or a path change. Never bank idle ticks.
-            rate = INITIAL_RATE;
+            // Keep a proven rate across adjacent strips of terrain, never idle credit.
+            // Splitting one strip across extra ticks causes neighboring meshes to rebuild.
+            int gap = tick - lastTick;
+            rate = fastFlight && clearFlight && gap > 1 && gap <= FLIGHT_GAP_TICKS
+                    ? Math.min(rate, CLEAR_START_RATE) : INITIAL_RATE;
             credit = 0;
             cooldown = 0;
             peakRtt = rttMicros;
@@ -69,6 +82,7 @@ final class TerrainBudget {
                     && TerrainPool.fastPath(baseMicros, tickNanos) && rttMicros < ChunkPacer.TICK_MICROS / 2;
             adjust(used, rttMicros, delay, drained);
         }
+        fastFlight = clearFlight && used > 0 && tick - lastTick == 1;
         lastTick = tick;
         // Carry at most one chunk of credit or debt. Even a chunk larger than
         // the refill can eventually fit, without a catch-up burst after a stall.

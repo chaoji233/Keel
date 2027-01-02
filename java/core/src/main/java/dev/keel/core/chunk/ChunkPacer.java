@@ -67,6 +67,12 @@ public final class ChunkPacer {
 
     public int limit(int tick, long wireBytes, long rttMicros, long minRttMicros, long window,
                      int pendingAcks, boolean interacting, long queued, long udpSent, long tickNanos) {
+        return limit(tick, wireBytes, rttMicros, minRttMicros, window, pendingAcks, interacting, queued, udpSent,
+                tickNanos, false);
+    }
+
+    public int limit(int tick, long wireBytes, long rttMicros, long minRttMicros, long window,
+                     int pendingAcks, boolean interacting, long queued, long udpSent, long tickNanos, boolean steadyFlight) {
         // After sending a batch, a flat or falling pending count means at least
         // one ACK arrived. This also works when every batch is ACKed within a tick.
         boolean progress = lastCount > 0 && pendingAcks <= previousPending && udpSent > previousUdp;
@@ -104,7 +110,8 @@ public final class ChunkPacer {
         int allowance = Integer.MAX_VALUE;
         if (budget != null) {
             boolean clearTransport = !interacting && queued == 0;
-            allowance = budget.limit(tick, used, rttMicros, base, cost, tickNanos, clearTransport, progress, pendingAcks);
+            allowance = budget.limit(tick, used, rttMicros, base, cost, tickNanos, clearTransport, progress,
+                    pendingAcks, steadyFlight);
             // Share the learned path delay with the ACK timer only. Keep the original
             // in-flight cap even if a steady external queue looks like a route change.
             if (clearTransport && minRttMicros > 0) {

@@ -143,7 +143,7 @@ abstract class PlayerChunkSenderMixin implements TrackedSender {
             }
             int limit = stats == null ? Integer.MAX_VALUE : keel$pacer.limit(keel$tick, keel$cursor,
                     stats.rttMicros(), stats.minRttMicros(), stats.congestionWindow(), unacknowledgedBatches,
-                    interacting, stats.queuedBytes(), stats.udpBytesSent(), tickNanos);
+                    interacting, stats.queuedBytes(), stats.udpBytesSent(), tickNanos, keel$motion.canDefer());
             keel$limit = keel$feedback.limit(keel$tick, limit, pendingChunks.size(), tickNanos,
                     stats == null ? 0 : keel$pacer.feedbackBaseMicros(), interacting);
             quic.setBandwidthLimited(stats != null && keel$pacer.bandwidthLimited()
