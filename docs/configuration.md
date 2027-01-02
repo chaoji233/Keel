@@ -241,7 +241,7 @@ compression work after player actions. Its hold time is independent of
 | Key | Default | Effect |
 |---|---|---|
 | `chunks.prioritize` | `true` | Rank pending chunks for QUIC and Keel TCP. On 1.20.2 and later, also enable batch pacing and the scheduling policies below. |
-| `chunks.flightDeferral` | `true` | During steady flight, defer distant chunks about to leave the view behind the player for up to 10 ticks. |
+| `chunks.flightDeferral` | `true` | During steady flight, defer distant chunks behind the player for up to 10 ticks. On a clear, low-latency QUIC path using BBR, also [retain the terrain rate](architecture.md#batch-pacing) across short gaps. |
 | `chunks.interactionAware` | `true` | Reduce terrain bursts after attacks, block actions, item use and container clicks. |
 | `chunks.interactionHoldMillis` | `500` | How long this policy stays active after an interaction, 50–3000 ms. |
 | `chunks.targetQueueMillis` | `40` | Soft queue target for terrain during interaction, 10–200 ms. Actual latency depends on the path and server load. |

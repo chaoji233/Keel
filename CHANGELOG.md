@@ -4,7 +4,8 @@
 
 ### Performance
 
-- Clients with persistent terrain caching enabled compare newly received ranges directly and defer content ID calculation to the disk worker when merging snapshots.
+- During steady flight on low-latency QUIC connections using BBR, servers on Minecraft 1.20.2 and later can send neighboring chunks closer together. This reduces repeated mesh builds on the client.
+- Clients with persistent terrain caching enabled spend less CPU time selecting ranges for the next login. The cache still checks the full contents of each match.
 - On Minecraft 1.20.2 and later, clients using the chunk cache can request larger batches after three fast batches in a row. This helps recover from a slow login. Revisiting unchanged terrain can raise the limit further on QUIC and Keel TCP.
 - On low-latency QUIC connections using BBR, servers on Minecraft 1.20.2 and later can increase terrain throughput more quickly when the client acknowledges a batch before the next tick.
 - On Minecraft 1.17 and later, compatible peers with `compression.play` enabled at QUIC login can send short scoreboard changes as compact updates. Every score still arrives in order.

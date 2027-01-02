@@ -393,15 +393,16 @@ changed world can share coordinates, so proximity is only a hint. The
 server still looks up each range by content and the client verifies the
 reconstructed packet before delivery.
 
-`TerrainSelection` uses an ordered map of immutable byte views to compare
-the full contents of verified ranges. The views share the literal arrays.
-Refreshing a duplicate replaces the key as well as the entry so the old
-array can be released. For fresh literals the disk worker computes content
-IDs only when merging a previous snapshot. The file checksum and the IDs
-advertised to the server are unchanged.
+`TerrainSelection` uses CRC32 to select a local hash bucket, then compares
+the full bytes of verified ranges. Keys share the immutable literal arrays.
+Refreshing a duplicate replaces both key and entry so the old array can
+be released. The disk worker computes content IDs for fresh literals only
+when merging a previous snapshot. File checksums and advertised IDs still
+use SHA-256.
 
 The client estimates how much a range would cost to transmit by
 counting distinct buckets for four-byte words in a reusable 1024-bit bitmap.
+It counts identical leading words once and keeps any partial word aligned.
 It skips ranges with fewer than 16 occupied buckets, such as uniform light.
 Each remaining observation ranks by sequence number plus 16 times the
 occupied bucket count, capped at 256 buckets. Repeat visits add 512 points
@@ -541,11 +542,18 @@ BBR can grow its probing window well beyond a tick's worth of useful
 capacity. For BBR only, `TerrainBudget` adds a second limit per player.
 It starts at 12 KiB per tick. A first login with a base RTT of up to
 60 ms and less than 10 ms excess delay starts at 32 KiB per tick.
-Scheduling gaps always reset to 12 KiB. The budget charges the measured
-stream delta after each batch. The server rounds **down** to whole
-chunks here. A shortfall can defer a batch. At most one estimated chunk of credit or debt carries
-over, allowing large chunks through without banking a burst during an
-acknowledgement stall. Gaps also clear accumulated credit.
+The budget charges the measured stream delta after each batch. The server
+rounds **down** to whole chunks here. A shortfall can defer a batch. At
+most one estimated chunk of credit or debt carries over. A scheduling gap
+clears this balance and normally resets the rate to 12 KiB per tick.
+
+During [steady flight](#flight-deferral), adjacent strips of terrain may
+arrive 2–8 ticks apart. Keeping the previous rate up to 32 KiB per tick
+can reduce repeated mesh builds as neighboring chunks arrive. Both ends
+of the gap must show UDP progress, no outstanding batch or native backlog,
+smoothed RTT at most 5 ms and average tick time below 35 ms. The earlier
+observation must also follow an active tick with actual stream output.
+Interaction holds, cooldown and a learned RTT baseline prevent reuse.
 
 The local refill rate ranges from 2 to 512 KiB per tick. Smoothed RTT minus
 minimum RTT approximates extra delay, including jitter and serialization.
