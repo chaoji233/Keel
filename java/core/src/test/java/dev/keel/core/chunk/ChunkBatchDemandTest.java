@@ -7,6 +7,26 @@ import static org.junit.jupiter.api.Assertions.*;
 class ChunkBatchDemandTest {
     private final ChunkBatchDemand demand = new ChunkBatchDemand();
 
+    @Test void verifiedRestorationCanOverlapButCannotHideNetworkWaits() {
+        assertEquals(10, demand.update(10, 10, 8_000_000, false, 6_000_000));
+        assertEquals(10, demand.update(10, 10, 8_000_000, false, 6_000_000));
+        // Even with 6 ms of restoration, charge at least half of the 8 ms interval.
+        assertEquals(17.5f, demand.update(10, 10, 8_000_000, false, 6_000_000));
+        assertEquals(10, demand.update(10, 10, 8_000_000, false, 1_000_000));
+        assertEquals(10, demand.update(10, 10, 8_000_000, false, 6_000_000));
+    }
+
+    @Test void missingInconsistentOrStalledRestorationCannotEarnAnAllowance() {
+        for (long restore : new long[] {0, -1, 9_000_001}) {
+            for (int i = 0; i < 3; i++) {
+                assertEquals(10, demand.update(10, 10, 9_000_000, false, restore));
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            assertEquals(10, demand.update(10, 16, 14_000_001, false, 12_000_000));
+        }
+    }
+
     @Test void aColdFirstBatchDoesNotDepressAnEntireView() {
         assertEquals(1.75f, demand.update(1.75f, 9, 90_000_000));
         assertEquals(4, demand.update(4, 4, 2_000_000));

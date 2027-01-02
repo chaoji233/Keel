@@ -33,6 +33,7 @@ class ChunkCodecTest {
             assertSame(packet, delivered);
             assertEquals(1, delivered.refCnt());
             assertEquals(0, received.originalAnvilSize());
+            assertEquals(0, received.transformNanos());
         } finally {
             delivered.release();
         }
@@ -284,7 +285,9 @@ class ChunkCodecTest {
     }
 
     private void reject(ByteBuf record) {
+        long before = received.transformNanos();
         assertThrows(CorruptedFrameException.class, () -> client.writeInbound(record));
+        assertEquals(before, received.transformNanos());
         assertFalse(client.isOpen());
         assertNull(client.readInbound());
     }

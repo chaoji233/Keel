@@ -16,13 +16,21 @@ public final class ChunkBatchDemand {
     }
 
     public float update(float vanilla, int count, long elapsedNanos, boolean allSessionHits) {
+        return update(vanilla, count, elapsedNanos, allSessionHits, 0);
+    }
+
+    public float update(float vanilla, int count, long elapsedNanos, boolean allSessionHits, long restoreNanos) {
         if (count <= 0 || elapsedNanos <= 0 || !Float.isFinite(vanilla) || vanilla <= 0) {
             clearBatches = 0;
             fastRevisits = 0;
             nanosPerChunk = 0;
             return vanilla;
         }
-        double sample = (double) elapsedNanos / count;
+        // Restoration runs on Netty and can overlap game work. Charge all other
+        // time (including network waits) and at least half of the full interval.
+        long overlap = restoreNanos > 0 && restoreNanos <= elapsedNanos && elapsedNanos <= 2 * TARGET_NANOS
+                ? Math.min(restoreNanos, elapsedNanos / 2) : 0;
+        double sample = (double) (elapsedNanos - overlap) / count;
         double cost = TARGET_NANOS / vanilla;
         // Vanilla already accounts for cold starts and stalls. End the probe
         // immediately and require fresh evidence instead of averaging them twice.

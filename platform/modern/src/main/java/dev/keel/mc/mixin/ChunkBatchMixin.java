@@ -19,6 +19,7 @@ abstract class ChunkBatchMixin {
     @Unique private long keel$batchStart;
     @Unique private ChunkStats keel$batchStats;
     @Unique private long keel$batchPackets;
+    @Unique private long keel$batchTransform;
 
     @Inject(method = "handleChunkBatchStart", at = @At("HEAD"))
     private void keel$startBatch(CallbackInfo ci) {
@@ -27,7 +28,10 @@ abstract class ChunkBatchMixin {
         var channel = ((ConnectionAccessor) connection).keel$channel();
         // An off-loop marker can arrive after Netty has already decoded the next batch.
         keel$batchStats = channel != null && channel.eventLoop().inEventLoop() ? ChunkCache.stats(channel) : null;
-        if (keel$batchStats != null) keel$batchPackets = keel$batchStats.packets();
+        if (keel$batchStats != null) {
+            keel$batchPackets = keel$batchStats.packets();
+            keel$batchTransform = keel$batchStats.transformNanos();
+        }
     }
 
     @ModifyExpressionValue(method = "handleChunkBatchFinished", at = @At(value = "INVOKE",
@@ -38,10 +42,12 @@ abstract class ChunkBatchMixin {
         var connection = ((ClientPacketListener) (Object) this).getConnection();
         var channel = ((ConnectionAccessor) connection).keel$channel();
         var stats = channel == null ? null : ChunkCache.stats(channel);
-        boolean revisit = stats != null && stats == keel$batchStats && channel.eventLoop().inEventLoop()
-                && stats.allSessionHits(keel$batchPackets, packet.batchSize());
+        boolean measured = stats != null && stats == keel$batchStats && channel.eventLoop().inEventLoop()
+                && stats.packets() - keel$batchPackets == packet.batchSize();
+        boolean revisit = measured && stats.allSessionHits(keel$batchPackets, packet.batchSize());
+        long restore = measured ? stats.transformNanos() - keel$batchTransform : 0;
         keel$batchStats = null;
         long elapsed = start == 0 || stats == null ? 0 : System.nanoTime() - start;
-        return keel$demand.update(vanilla, packet.batchSize(), elapsed, revisit);
+        return keel$demand.update(vanilla, packet.batchSize(), elapsed, revisit, restore);
     }
 }
