@@ -14,6 +14,7 @@ public final class ChunkPacer {
     private final int queueMicros;
     private long previousUdp;
     private int previousTick;
+    private int previousPending;
     private double egressPerTick;
     private int limitedTicks;
     private double cost;
@@ -60,6 +61,10 @@ public final class ChunkPacer {
 
     public int limit(int tick, long wireBytes, long rttMicros, long minRttMicros, long window,
                      int pendingAcks, boolean interacting, long queued, long udpSent, long tickNanos) {
+        // After sending a batch, a flat or falling pending count means at least
+        // one ACK arrived. This also works when every batch is ACKed within a tick.
+        boolean progress = lastCount > 0 && pendingAcks <= previousPending && udpSent > previousUdp;
+        previousPending = pendingAcks;
         // Measure egress rather than bytes admitted to the encoder. Discard idle intervals.
         if (tick - previousTick != 1 || udpSent < previousUdp) {
             egressPerTick = 0;
@@ -90,7 +95,7 @@ public final class ChunkPacer {
             limitedTicks--;
         }
         int allowance = budget == null ? Integer.MAX_VALUE
-                : budget.limit(tick, used, rttMicros, base, cost, tickNanos);
+                : budget.limit(tick, used, rttMicros, base, cost, tickNanos, !interacting && queued == 0, progress);
         // Two extra ticks cover client and server tick alignment without growing the queue with RTT.
         if (pendingAcks >= 2 + Math.ceil((double) base / TICK_MICROS)) {
             return 0;

@@ -93,6 +93,77 @@ class ChunkPacerTest {
         fail("One expensive chunk should fit after enough refills");
     }
 
+    @Test
+    void bbrRecoversAfterDelayIsAddedToAnEstablishedPath() {
+        for (int cost : new int[]{2048, 2560, 3072}) {
+            ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
+            bbr.limit(1, 0, 1_000, 1_000, 64 << 10, 0);
+            long bytes = 0;
+            int sent = 0;
+            // 145 chunks after an idle login, 85 ms RTT, 1 ms historical minimum.
+            for (int tick = 50; tick < 90 && sent < 145; tick++) {
+                int limit = bbr.limit(tick, bytes, 85_000, 1_000, 64 << 10, 2, false, 0, bytes);
+                int count = Math.min(145 - sent, Math.min(12, limit));
+                bbr.sent(tick, bytes, count);
+                bytes += (long) cost * count;
+                sent += count;
+            }
+            assertEquals(145, sent, "Delivered within 40 ticks at " + cost + " bytes per chunk");
+        }
+    }
+
+    @Test
+    void periodicAckStallsDoNotEraseEvidenceOrExpandTheAckWindow() {
+        ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
+        long bytes = 0;
+        int sent = 0;
+        for (int tick = 0; tick < 60; tick++) {
+            // Four ticks per round trip with room for only three pending batches.
+            int pending = tick % 4 == 3 ? 3 : 2;
+            int limit = bbr.limit(tick, bytes, 165_000, 1_000, 128 << 10, pending, false, 0, bytes);
+            if (pending == 3) assertEquals(0, limit);
+            int count = Math.min(12, limit);
+            if (count > 0) bbr.sent(tick, bytes, count);
+            bytes += count * 2048L;
+            sent += count;
+        }
+        assertTrue(sent >= 145, "Only sent " + sent);
+    }
+
+    @Test
+    void aSmallBbrWindowCapsEachGrantWithoutPinningTheBudgetAtItsMinimum() {
+        ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
+        long bytes = 0;
+        for (int tick = 0; tick < 60; tick++) {
+            long window = tick < 12 ? 64 << 10 : 8 << 10;
+            int count = bbr.limit(tick, bytes, 87_000, 200, window, 2, false, 0, bytes);
+            if (tick >= 12) assertTrue(count <= 2, "Window must still cap each grant");
+            if (tick >= 40) assertEquals(2, count);
+            bbr.sent(tick, bytes, count);
+            bytes += count * 3072L;
+        }
+    }
+
+    @Test
+    void nativeBacklogInteractionsAndStalledEgressPreventRebasing() {
+        assertTrue(steadyLimit(false, 1, true) <= 3, "native queue");
+        assertTrue(steadyLimit(true, 0, true) <= 3, "interaction hold");
+        assertTrue(steadyLimit(false, 0, false) <= 3, "stalled UDP");
+        assertTrue(steadyLimit(false, 0, true) > 12, "clear path");
+    }
+
+    private static int steadyLimit(boolean interacting, long queued, boolean advancing) {
+        ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
+        long bytes = 0;
+        int count = 0;
+        for (int tick = 0; tick < 60; tick++) {
+            count = bbr.limit(tick, bytes, 85_000, 1_000, 64 << 10, 1, interacting, queued, advancing ? bytes : 0);
+            bbr.sent(tick, bytes, count);
+            bytes += count * 1024L;
+        }
+        return count;
+    }
+
     private int budget(int tick, long wireBytes) {
         return pacer.limit(tick, wireBytes, 100_000, 90_000, 49_152, 0);
     }

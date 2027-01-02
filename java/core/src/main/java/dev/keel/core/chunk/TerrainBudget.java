@@ -13,6 +13,8 @@ final class TerrainBudget {
     private static final long GROW_BELOW_MICROS = 30_000;
     private static final long BACK_OFF_ABOVE_MICROS = 45_000;
     private static final long DECAY_MICROS_PER_TICK = 1_000;
+    private static final long STABLE_RANGE_MICROS = 8_000;
+    private static final int MIN_STABLE_SAMPLES = 6;
 
     private final TerrainPool pool;
     private boolean initialized;
@@ -22,16 +24,21 @@ final class TerrainBudget {
     private int cooldown;
     private long peakRtt;
     private long jitterAllowance;
+    private long stableLow;
+    private long stableHigh;
+    private int stableSamples;
+    private long terrainBase;
 
     TerrainBudget(TerrainPool pool) {
         this.pool = pool;
     }
 
     int limit(int tick, long used, long rttMicros, long baseMicros, double cost) {
-        return limit(tick, used, rttMicros, baseMicros, cost, 0);
+        return limit(tick, used, rttMicros, baseMicros, cost, 0, false, false);
     }
 
-    int limit(int tick, long used, long rttMicros, long baseMicros, double cost, long tickNanos) {
+    int limit(int tick, long used, long rttMicros, long baseMicros, double cost, long tickNanos,
+              boolean clearTransport, boolean progress) {
         long delay = rttMicros - baseMicros;
         if (!initialized) {
             // A short, unqueued login can carry a full vanilla batch. Never
@@ -48,8 +55,11 @@ final class TerrainBudget {
             cooldown = 0;
             peakRtt = rttMicros;
             jitterAllowance = 0;
+            stableSamples = 0;
+            terrainBase = 0;
         } else {
             credit -= used;
+            delay = terrainDelay(rttMicros, baseMicros, clearTransport, progress && used > 0);
             observeJitter(rttMicros, baseMicros);
             adjust(used, rttMicros, delay);
         }
@@ -59,6 +69,36 @@ final class TerrainBudget {
         double refill = pool.share(tick, used, delay, rate, rttMicros, tickNanos);
         credit = Math.max(-cost, Math.min(cost, credit)) + refill;
         return Math.max(0, (int) (credit / cost));
+    }
+
+    private long terrainDelay(long rtt, long base, boolean clearTransport, boolean progress) {
+        // Never ratchet the estimate up as we probe. A lower RTT immediately
+        // lowers it, and a scheduling gap starts a fresh observation.
+        if (terrainBase != 0) {
+            terrainBase = Math.min(terrainBase, rtt);
+            return rtt - (clearTransport ? Math.max(base, terrainBase) : base);
+        }
+        // QUIC's lifetime minimum can predate a route change. Require a large step
+        // that persists through backoff, with actual sends over at least three RTTs.
+        long excess = rtt - base;
+        if (!clearTransport || excess <= BACK_OFF_ABOVE_MICROS || excess < base) {
+            stableSamples = 0;
+            return excess;
+        }
+        stableLow = stableSamples == 0 ? rtt : Math.min(stableLow, rtt);
+        stableHigh = stableSamples == 0 ? rtt : Math.max(stableHigh, rtt);
+        if (stableHigh - stableLow > STABLE_RANGE_MICROS) {
+            stableSamples = 0;
+            return excess;
+        }
+        // A long path can hit the unchanged ACK cap periodically. Waiting ticks
+        // check the range but cannot confirm a higher baseline on their own.
+        if (!progress) return excess;
+        stableSamples++;
+        if (rate > INITIAL_RATE / 2 || stableSamples < MIN_STABLE_SAMPLES
+                || stableSamples * ChunkPacer.TICK_MICROS < 3 * stableHigh) return excess;
+        terrainBase = stableLow;
+        return rtt - terrainBase;
     }
 
     private void observeJitter(long rttMicros, long baseMicros) {
@@ -78,8 +118,8 @@ final class TerrainBudget {
             // Give the smaller batch a round trip to affect the measurement.
             cooldown = (int) (rttMicros / ChunkPacer.TICK_MICROS);
         } else if (pressure < GROW_BELOW_MICROS && used >= rate * 0.7) {
-            // Only the raw delay can authorize a fast probe.
             double gain = delayMicros < 10_000 ? 2.0 : delayMicros < 18_000 ? 1.1 : 1.035;
+            if (terrainBase != 0) gain = Math.min(gain, 1.25);
             rate = Math.min(MAX_RATE, rate * gain);
         }
     }

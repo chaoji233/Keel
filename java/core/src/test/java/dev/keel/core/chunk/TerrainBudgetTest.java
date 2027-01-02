@@ -78,7 +78,7 @@ class TerrainBudgetTest {
         int count = budget.limit(1, 0, 300_000, 150_000, 1024);
         for (int tick = 2; tick <= 160; tick++) {
             long rtt = 210_000 + (tick % 2) * 4_000;
-            count = budget.limit(tick, count * 1024L, rtt, 150_000, 1024);
+            count = budget.limit(tick, count * 1024L, rtt, 150_000, 1024, 0, true, true);
         }
         assertTrue(count <= 3);
     }
@@ -87,5 +87,62 @@ class TerrainBudgetTest {
     void aLargeRttDropCannotHideADeepQueue() {
         int count = budget.limit(1, 0, 700_000, 180_000, 1024);
         assertEquals(9, budget.limit(2, count * 1024L, 320_000, 180_000, 1024));
+    }
+
+    @Test
+    void aMovingQueueCannotBecomeTheNewBaseline() {
+        int count = 0;
+        for (int tick = 1; tick <= 80; tick++) {
+            long rtt = 85_000 + 4_000 * (tick % 5);
+            count = budget.limit(tick, count * 1024L, rtt, 1_000, 1024, 0, true, true);
+        }
+        assertTrue(count <= 3);
+    }
+
+    @Test
+    void aRebasedPathStillBacksOffAndFollowsLowerRttSamples() {
+        assertTrue(afterStep(85_000, 175_000) <= 3, "Do not ratchet up to a second plateau");
+        assertTrue(afterStep(1_000, 85_000) <= 3, "Lower RTT must restore sensitivity to pressure");
+    }
+
+    private static int rebase(TerrainBudget path) {
+        int count = 0;
+        for (int tick = 1; tick <= 24; tick++) {
+            count = path.limit(tick, count * 1024L, 85_000, 1_000, 1024, 0, true, true);
+        }
+        assertTrue(count > 12);
+        return count;
+    }
+
+    private static int afterStep(long sample, long nextRtt) {
+        TerrainBudget path = new TerrainBudget(new TerrainPool());
+        int count = rebase(path);
+        count = path.limit(25, count * 1024L, sample, 1_000, 1024, 0, true, true);
+        for (int tick = 26; tick <= 120; tick++) {
+            count = path.limit(tick, count * 1024L, nextRtt, 1_000, 1024, 0, true, true);
+        }
+        return count;
+    }
+
+    @Test
+    void anIdleGapRequiresFreshEvidence() {
+        rebase(budget);
+        assertEquals(12, budget.limit(30, 0, 85_000, 1_000, 1024, 0, true, false));
+        assertEquals(9, budget.limit(31, 12 << 10, 85_000, 1_000, 1024, 0, true, true));
+    }
+
+    @Test
+    void sharedBudgetUsesTheNewBaselineOnlyForPlayersWithProgress() {
+        TerrainPool pool = new TerrainPool();
+        TerrainBudget clear = new TerrainBudget(pool);
+        TerrainBudget queued = new TerrainBudget(pool);
+        int a = 0;
+        int b = 0;
+        for (int tick = 1; tick <= 60; tick++) {
+            a = clear.limit(tick, a * 1024L, 85_000, 1_000, 1024, 0, true, true);
+            b = queued.limit(tick, b * 1024L, 85_000, 1_000, 1024, 0, false, true);
+        }
+        assertTrue(a > 6);
+        assertTrue(b <= 3);
     }
 }

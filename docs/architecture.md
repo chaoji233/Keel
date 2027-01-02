@@ -475,13 +475,39 @@ On a variable path the minimum can be a brief trough. The local budget
 discounts the largest recent fall from a decaying RTT peak, capped at
 one third of the minimum RTT or 50 ms, whichever is smaller. Both the
 peak and the allowance decay by 1 ms per tick and reset after a scheduling gap.
-Repeated small falls do not add up. Shared egress and interaction limits
-still use the full delay.
+Repeated small falls do not add up. This jitter discount applies only to
+the local budget.
+
+QUIC can retain a low minimum RTT after a route change. On 1.20.2 and
+later, the server's BBR terrain scheduler can learn a higher baseline
+once per continuous run of scheduled ticks. All three conditions must hold.
+
+- Smoothed RTT is at least twice the path minimum and exceeds it by more
+  than 45 ms. Its range stays within 8 ms as the rate falls to 6 KiB per
+  tick or less.
+- At least six samples cover at least three times the highest smoothed RTT
+  in the range, counting 50 ms per sample. A sample requires stream and
+  UDP progress and a batch acknowledgement. Ticks spent waiting for ACKs
+  check the range without adding samples.
+- There is no interaction hold or native send backlog. Either one resets
+  an observation still in progress.
+
+The local and shared terrain budgets use the lowest smoothed RTT in that
+range as their baseline. Once learned, it can only fall. An interaction
+hold or native backlog temporarily restores the path minimum for delay
+calculations. A scheduling gap clears the learned baseline entirely.
+While a learned baseline exists, the local rate can grow by at most 25%
+per tick. The congestion window still caps every grant.
+
+A steady external queue can resemble a route change. QUIC itself, the
+batch ACK limit, interaction pacing and the compression hint continue to
+use the original path statistics.
 
 Below 30 ms of adjusted delay the rate can grow when a batch used at least
-70% of its budget. Only raw delays under 18 ms permit a probe larger than
-3.5%, including doubling below 10 ms. Above 45 ms of adjusted delay the
-rate falls, with a larger cut above 75 ms. After a cut
+70% of its budget. Only delays under 18 ms before the jitter discount permit
+a probe larger than 3.5%, including doubling below 10 ms on the original
+baseline. Above 45 ms of adjusted delay the rate falls, with a larger
+cut above 75 ms. After a cut
 the scheduler waits one smoothed RTT for feedback. These thresholds
 limit how much terrain the game puts ahead of play packets. QUIC still
 controls retransmissions and all packet transmission.
