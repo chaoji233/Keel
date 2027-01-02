@@ -5,7 +5,6 @@ public final class ChunkBatchDemand {
     private static final double TARGET_NANOS = 7_000_000;
     private static final float MAX_PROBE = 20;
     private static final float MAX_REVISIT = 24;
-    private int startupRemaining = 64;
     private double nanosPerChunk;
     private int clearBatches;
     private int fastRevisits;
@@ -21,11 +20,8 @@ public final class ChunkBatchDemand {
             clearBatches = 0;
             fastRevisits = 0;
             nanosPerChunk = 0;
-            startupRemaining = 0;
             return vanilla;
         }
-        boolean startup = count <= startupRemaining;
-        startupRemaining = Math.max(0, startupRemaining - count);
         double sample = (double) elapsedNanos / count;
         double cost = TARGET_NANOS / vanilla;
         // Vanilla already accounts for cold starts and stalls. End the probe
@@ -38,10 +34,7 @@ public final class ChunkBatchDemand {
         // Only discount cold samples until the first successful probe. After a
         // later slowdown, keep vanilla's history when starting a new streak.
         if (clearBatches == 0) nanosPerChunk = warmedUp ? cost : sample;
-        // Early one-chunk batches often include one-time work. Retire that cost
-        // faster only within budget, preserving normal recovery after a stall.
-        double weight = startup && elapsedNanos <= TARGET_NANOS && (!warmedUp || clearBatches == 3) ? 0.5 : 0.25;
-        nanosPerChunk = Math.max(sample, (1 - weight) * nanosPerChunk + weight * sample);
+        nanosPerChunk = Math.max(sample, 0.75 * nanosPerChunk + 0.25 * sample);
         clearBatches = Math.min(3, clearBatches + 1);
         fastRevisits = allSessionHits && elapsedNanos <= TARGET_NANOS ? Math.min(3, fastRevisits + 1) : 0;
         if (clearBatches < 3) return vanilla;

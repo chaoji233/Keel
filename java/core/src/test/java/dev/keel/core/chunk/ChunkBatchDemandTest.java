@@ -7,31 +7,6 @@ import static org.junit.jupiter.api.Assertions.*;
 class ChunkBatchDemandTest {
     private final ChunkBatchDemand demand = new ChunkBatchDemand();
 
-    @Test void fastLoginBatchesRetireTheCostOfAnEarlySingleChunk() {
-        assertEquals(1.75f, demand.update(1.75f, 9, 45_000_000));
-        assertEquals(2, demand.update(2, 1, 2_800_000));
-        assertEquals(2.5f, demand.update(2.5f, 2, 2_000_000));
-        // 2.8, 1.0 and 0.7 ms per chunk give a 1.3 ms estimate.
-        assertEquals(7f / 1.3f, demand.update(3, 10, 7_000_000), 0.00001f);
-        assertEquals(4, demand.update(3, 4, 7_000_000));
-        assertEquals(3, demand.update(3, 4, 15_000_000));
-    }
-
-    @Test void theFasterEstimateIsBoundedByChunkCountAndTotalBatchTime() {
-        assertEquals(7f / 1.3f, startupRequest(51, 10), 0.00001f);
-        // The batch crossing chunk 64 and a batch taking 7.7 ms both get the normal weight.
-        assertEquals(7f / 1.6f, startupRequest(52, 10), 0.00001f);
-        assertEquals(7f / 1.6f, startupRequest(9, 11), 0.00001f);
-    }
-
-    private static float startupRequest(int initialChunks, int lastBatch) {
-        ChunkBatchDemand client = new ChunkBatchDemand();
-        client.update(1.75f, initialChunks, initialChunks * 5_000_000L);
-        client.update(2, 1, 2_800_000);
-        client.update(2.5f, 2, 2_000_000);
-        return client.update(3, lastBatch, lastBatch * 700_000L);
-    }
-
     @Test void aColdFirstBatchDoesNotDepressAnEntireView() {
         assertEquals(1.75f, demand.update(1.75f, 9, 90_000_000));
         assertEquals(4, demand.update(4, 4, 2_000_000));
