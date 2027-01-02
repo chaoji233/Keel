@@ -233,8 +233,25 @@ class MixinTargetTest {
         } else {
             checkInjections("PlayerChunkSenderMixin");
             checkInjections("ChunkMapMixin");
+            checkInjections("ChunkBatchMixin");
         }
     }
+
+    //? if >=1.21 && <1.21.2 {
+    @Test
+    void unloadPassTargetsOnlyTheQueueTimeCheck() throws IOException {
+        var map = read("net/minecraft/server/level/ChunkMap");
+        var method = map.methods.stream().filter(m -> m.name.equals("processUnloads")).findFirst().orElseThrow();
+        var calls = Arrays.stream(method.instructions.toArray())
+                .filter(i -> i instanceof MethodInsnNode)
+                .map(i -> (MethodInsnNode) i)
+                .filter(m -> m.owner.equals("java/util/Queue") || m.owner.equals("java/util/function/BooleanSupplier"))
+                .map(m -> m.name).toList();
+        assertEquals(List.of("getAsBoolean", "size", "getAsBoolean", "poll", "getAsBoolean"), calls);
+        assertTrue(map.methods.stream().anyMatch(m -> m.name.equals("tick")
+                && invokes(m, "Lnet/minecraft/server/level/ChunkMap;processUnloads(Ljava/util/function/BooleanSupplier;)V")));
+    }
+    //?}
 
     private static void checkInjections(String name) throws IOException {
         var mixin = read("dev/keel/mc/mixin/" + name);

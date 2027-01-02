@@ -415,7 +415,32 @@ the displaced chunk eligible. Duplicate marks never extend the delay. At ten
 ticks the chunk competes normally; actual delivery still depends on readiness,
 quota and backpressure. A player looking back may see distant gaps.
 
+#### Unload retries on 1.21 and 1.21.1
+
+While generation holds a chunk, a completed save future can immediately
+enqueue another unload attempt. Repeatedly running the same callbacks can
+consume the rest of the tick. For 40 ticks after a Keel tracking request,
+`ChunkMapMixin` limits the optional queue drain in that level to the queue
+size observed at the start of the pass. Callbacks added during the pass
+stay queued in order. The game still handles the mandatory backlog, save
+checks and explicit save-all calls. This runs only with `chunks.prioritize`.
+Later versions changed the retry condition.
+
 #### Batch pacing
+
+On 1.20.2 and later, a client that negotiated the chunk cache can adjust
+the requested chunks per tick in Minecraft's batch ACK. This works on
+QUIC and Keel TCP independently of the server's `chunks.prioritize` setting.
+The server still applies its own limits to the request.
+
+`ChunkBatchDemand` divides the time between batch markers by the chunk
+count, including restoration and network waits. For three consecutive
+batches this cost must be below 7 ms divided by the vanilla request.
+The short-term estimate gives each new sample 25% weight and never falls
+below the latest sample. The client can then request up to twice the
+vanilla rate, capped at 20 chunks per tick. A sample at or above the cost
+threshold, an invalid sample or a vanilla rate of at least 20 restores
+vanilla feedback immediately and restarts the three-batch check.
 
 `BatchFeedback` tracks the last 16 batch starts. Pressure builds when mean
 tick time reaches 45 ms or batches are outstanding and the smoothed ACK

@@ -43,7 +43,7 @@ sourceSets.main {
     if (!game.fabricLogin(loader)) java.exclude("**/FabricLoginMixin.java", "**/LoginGate.java")
     if (game.api.packetTypes) java.exclude("**/LegacyPacketNames.java")
     if (trackingOrder) {
-        java.exclude("**/PlayerChunkSenderMixin.java", "**/ChunkMapMixin.java")
+        java.exclude("**/PlayerChunkSenderMixin.java", "**/ChunkMapMixin.java", "**/ChunkBatchMixin.java")
     } else if (game.controller == "modern") java.exclude("**/TrackingOrderMixin.java")
     resources.srcDir(loaderSources.dir("resources"))
 }

@@ -17,7 +17,11 @@ fun mixinConfig(template: File, game: Game, loader: String, java: Int): String {
             add("PlayerChunkSenderMixin")
         } else add("TrackingOrderMixin")
         if (game.fabricLogin(loader)) add("FabricLoginMixin")
-        val client = (config["client"] as List<*>) + "LocalSettingsMixin"
+        val client = buildList {
+            addAll(config["client"] as List<*>)
+            add("LocalSettingsMixin")
+            if (game.api.chunkBatches) add("ChunkBatchMixin")
+        }
         if (!game.payloadRegistry(loader)) {
             if (game.api.configuration) add("ConfigCodecMixin")
             add("ConfigServerMixin")

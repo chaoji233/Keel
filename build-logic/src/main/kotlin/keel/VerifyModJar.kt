@@ -133,7 +133,7 @@ fun verifyModJar(file: File, game: Game, loader: String) = JarFile(file).use { j
             val plugin = config["plugin"]
             check(if (needsPlugin) plugin == "dev.keel.mc.mixin.MixinExtrasPlugin" && hasClass(plugin as String)
                   else plugin == null) { "Incorrect MixinExtras bootstrap in $file" }
-            for (name in listOf("PlayerChunkSenderMixin", "ChunkMapMixin", "TrackingOrderMixin")) {
+            for (name in listOf("PlayerChunkSenderMixin", "ChunkMapMixin", "ChunkBatchMixin", "TrackingOrderMixin")) {
                 val enabled = if (name == "TrackingOrderMixin") !game.api.chunkBatches else game.api.chunkBatches
                 check((name in mixins) == enabled) { "Incorrect $name selection in $file" }
             }
