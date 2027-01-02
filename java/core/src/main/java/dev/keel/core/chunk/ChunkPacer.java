@@ -104,7 +104,7 @@ public final class ChunkPacer {
         int allowance = Integer.MAX_VALUE;
         if (budget != null) {
             boolean clearTransport = !interacting && queued == 0;
-            allowance = budget.limit(tick, used, rttMicros, base, cost, tickNanos, clearTransport, progress);
+            allowance = budget.limit(tick, used, rttMicros, base, cost, tickNanos, clearTransport, progress, pendingAcks);
             // Share the learned path delay with the ACK timer only. Keep the original
             // in-flight cap even if a steady external queue looks like a route change.
             if (clearTransport && minRttMicros > 0) {

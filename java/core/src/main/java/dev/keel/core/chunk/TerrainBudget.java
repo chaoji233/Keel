@@ -38,11 +38,11 @@ final class TerrainBudget {
     }
 
     int limit(int tick, long used, long rttMicros, long baseMicros, double cost) {
-        return limit(tick, used, rttMicros, baseMicros, cost, 0, false, false);
+        return limit(tick, used, rttMicros, baseMicros, cost, 0, false, false, 0);
     }
 
     int limit(int tick, long used, long rttMicros, long baseMicros, double cost, long tickNanos,
-              boolean clearTransport, boolean progress) {
+              boolean clearTransport, boolean progress, int pendingAcks) {
         long delay = rttMicros - baseMicros;
         if (!initialized) {
             // A short, unqueued login can carry a full vanilla batch. Never
@@ -65,7 +65,9 @@ final class TerrainBudget {
             credit -= used;
             delay = terrainDelay(rttMicros, baseMicros, clearTransport, progress && used > 0);
             observeJitter(rttMicros, baseMicros);
-            adjust(used, rttMicros, delay);
+            boolean drained = clearTransport && progress && pendingAcks == 0
+                    && TerrainPool.fastPath(baseMicros, tickNanos) && rttMicros < ChunkPacer.TICK_MICROS / 2;
+            adjust(used, rttMicros, delay, drained);
         }
         lastTick = tick;
         // Carry at most one chunk of credit or debt. Even a chunk larger than
@@ -113,7 +115,7 @@ final class TerrainBudget {
         jitterAllowance = Math.min(bound, Math.max(peakRtt - rttMicros, jitterAllowance - DECAY_MICROS_PER_TICK));
     }
 
-    private void adjust(long used, long rttMicros, long delayMicros) {
+    private void adjust(long used, long rttMicros, long delayMicros, boolean drained) {
         long pressure = delayMicros - jitterAllowance;
         if (cooldown > 0) {
             cooldown--;
@@ -124,7 +126,14 @@ final class TerrainBudget {
         } else if (pressure < GROW_BELOW_MICROS && used >= rate * 0.7) {
             double gain = delayMicros < 10_000 ? 2.0 : delayMicros < 18_000 ? 1.1 : 1.035;
             if (terrainBase != 0) gain = Math.min(gain, 1.25);
-            rate = Math.min(MAX_RATE, rate * gain);
+            double next = rate * gain;
+            // On a short path, serializing a batch can consume much of a tick.
+            // Probe from bytes actually delivered when the entire batch drained.
+            if (drained && terrainBase == 0) {
+                double probe = Math.min(used, rate) * 1.25;
+                next = Math.max(next, Math.min(CLEAR_START_RATE, probe));
+            }
+            rate = Math.min(MAX_RATE, next);
         }
     }
 }

@@ -26,6 +26,10 @@ public final class TerrainPool {
     private double share;
     private int cooldown;
 
+    static boolean fastPath(long rttMicros, long tickNanos) {
+        return rttMicros > 0 && rttMicros <= FAST_RTT_MICROS && tickNanos < FAST_TICK_NANOS;
+    }
+
     /** One sample per eligible sender per server tick, including deferred batches. */
     double share(int now, long bytes, long extraMicros, double local, long rttMicros, long tickNanos) {
         if (now != tick) {
@@ -47,7 +51,7 @@ public final class TerrainPool {
             used = 0;
         }
         players++;
-        boolean fast = rttMicros > 0 && rttMicros <= FAST_RTT_MICROS && tickNanos < FAST_TICK_NANOS;
+        boolean fast = fastPath(rttMicros, tickNanos);
         allFast &= fast;
         if (extraMicros < 15_000) {
             clearPaths++;

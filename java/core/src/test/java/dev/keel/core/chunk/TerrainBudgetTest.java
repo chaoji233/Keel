@@ -29,6 +29,43 @@ class TerrainBudgetTest {
     }
 
     @Test
+    void aDrainedShortPathProbesFromDeliveredBytesWithoutBankingAnotherBurst() {
+        assertEquals(12, budget.limit(1, 0, 22_000, 1_000, 1024));
+        assertEquals(15, budget.limit(2, 12 << 10, 22_000, 1_000, 1024, 0, true, true, 0));
+        // A partial batch plus one chunk of carry cannot earn another 25% probe.
+        assertEquals(16, budget.limit(3, 11 << 10, 22_000, 1_000, 1024, 0, true, true, 0));
+        assertEquals(12, budget.limit(8, 0, 22_000, 1_000, 1024, 0, true, true, 0));
+    }
+
+    @Test
+    void theExtraProbeCannotExceedTheClearStartRate() {
+        // Start at 12 KiB. Four probes based on whole delivered chunks reach 28 KiB.
+        int count = budget.limit(1, 0, 22_000, 1_000, 1024);
+        for (int tick = 2; tick <= 5; tick++) {
+            count = budget.limit(tick, count * 1024L, 22_000, 1_000, 1024, 0, true, true, 0);
+        }
+        assertEquals(28, count);
+        assertEquals(32, budget.limit(6, count * 1024L, 22_000, 1_000, 1024, 0, true, true, 0));
+    }
+
+    @Test
+    void onlyAnAcknowledgedBatchOnAClearShortPathCanProbeFaster() {
+        assertEquals(12, secondGrant(22_000, 1_000, 0, true, true, 1), "outstanding batch");
+        assertEquals(12, secondGrant(22_000, 1_000, 0, true, false, 0), "stalled egress");
+        assertEquals(12, secondGrant(22_000, 1_000, 0, false, true, 0), "interaction or backlog");
+        assertEquals(12, secondGrant(22_000, 1_000, 35_000_000, true, true, 0), "busy server");
+        assertEquals(12, secondGrant(24_000, 6_000, 0, true, true, 0), "higher baseline");
+        assertEquals(12, secondGrant(25_000, 1_000, 0, true, true, 0), "half a tick");
+        assertEquals(10, secondGrant(60_000, 1_000, 0, true, true, 0), "queue backoff");
+    }
+
+    private static int secondGrant(long rtt, long base, long tickNanos, boolean clear, boolean progress, int pending) {
+        TerrainBudget path = new TerrainBudget(new TerrainPool());
+        path.limit(1, 0, rtt, base, 1024);
+        return path.limit(2, 12 << 10, rtt, base, 1024, tickNanos, clear, progress, pending);
+    }
+
+    @Test
     void backsOffOncePerRoundTripAndRecoversWhenTheQueueDrains() {
         int count = budget.limit(1, 0, 80_000, 80_000, 1024);
         assertEquals(12, count);
@@ -78,7 +115,7 @@ class TerrainBudgetTest {
         int count = budget.limit(1, 0, 300_000, 150_000, 1024);
         for (int tick = 2; tick <= 160; tick++) {
             long rtt = 210_000 + (tick % 2) * 4_000;
-            count = budget.limit(tick, count * 1024L, rtt, 150_000, 1024, 0, true, true);
+            count = budget.limit(tick, count * 1024L, rtt, 150_000, 1024, 0, true, true, 0);
         }
         assertTrue(count <= 3);
     }
@@ -94,7 +131,7 @@ class TerrainBudgetTest {
         int count = 0;
         for (int tick = 1; tick <= 80; tick++) {
             long rtt = 85_000 + 4_000 * (tick % 5);
-            count = budget.limit(tick, count * 1024L, rtt, 1_000, 1024, 0, true, true);
+            count = budget.limit(tick, count * 1024L, rtt, 1_000, 1024, 0, true, true, 0);
         }
         assertTrue(count <= 3);
     }
@@ -108,7 +145,7 @@ class TerrainBudgetTest {
     private static int rebase(TerrainBudget path) {
         int count = 0;
         for (int tick = 1; tick <= 24; tick++) {
-            count = path.limit(tick, count * 1024L, 85_000, 1_000, 1024, 0, true, true);
+            count = path.limit(tick, count * 1024L, 85_000, 1_000, 1024, 0, true, true, 0);
         }
         assertTrue(count > 12);
         return count;
@@ -117,9 +154,9 @@ class TerrainBudgetTest {
     private static int afterStep(long sample, long nextRtt) {
         TerrainBudget path = new TerrainBudget(new TerrainPool());
         int count = rebase(path);
-        count = path.limit(25, count * 1024L, sample, 1_000, 1024, 0, true, true);
+        count = path.limit(25, count * 1024L, sample, 1_000, 1024, 0, true, true, 0);
         for (int tick = 26; tick <= 120; tick++) {
-            count = path.limit(tick, count * 1024L, nextRtt, 1_000, 1024, 0, true, true);
+            count = path.limit(tick, count * 1024L, nextRtt, 1_000, 1024, 0, true, true, 0);
         }
         return count;
     }
@@ -127,8 +164,8 @@ class TerrainBudgetTest {
     @Test
     void anIdleGapRequiresFreshEvidence() {
         rebase(budget);
-        assertEquals(12, budget.limit(30, 0, 85_000, 1_000, 1024, 0, true, false));
-        assertEquals(9, budget.limit(31, 12 << 10, 85_000, 1_000, 1024, 0, true, true));
+        assertEquals(12, budget.limit(30, 0, 85_000, 1_000, 1024, 0, true, false, 0));
+        assertEquals(9, budget.limit(31, 12 << 10, 85_000, 1_000, 1024, 0, true, true, 0));
     }
 
     @Test
@@ -139,8 +176,8 @@ class TerrainBudgetTest {
         int a = 0;
         int b = 0;
         for (int tick = 1; tick <= 60; tick++) {
-            a = clear.limit(tick, a * 1024L, 85_000, 1_000, 1024, 0, true, true);
-            b = queued.limit(tick, b * 1024L, 85_000, 1_000, 1024, 0, false, true);
+            a = clear.limit(tick, a * 1024L, 85_000, 1_000, 1024, 0, true, true, 0);
+            b = queued.limit(tick, b * 1024L, 85_000, 1_000, 1024, 0, false, true, 0);
         }
         assertTrue(a > 6);
         assertTrue(b <= 3);
