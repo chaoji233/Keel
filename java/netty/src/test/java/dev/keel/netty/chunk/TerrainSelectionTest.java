@@ -34,6 +34,28 @@ class TerrainSelectionTest {
     }
 
     @Test
+    void selectionComparesWholeLiteralsAndKeepsTheLatestCellAndContentId() {
+        byte[] first = range(4096);
+        byte[] second = first.clone();
+        second[second.length - 1] ^= 1;
+        selection.remember(cell, first);
+        selection.remember(cell, second);
+        TerrainCell moved = TerrainCell.at(96, 32);
+        byte[] copy = first.clone();
+        selection.remember(moved, copy);
+        assertEquals(2, selection.entries().size());
+        TerrainRange latest = selection.entries().get(1);
+        assertSame(copy, latest.data());
+        assertSame(moved, latest.cell());
+        TerrainRange fromDisk = new TerrainRange(cell, first);
+        assertTrue(selection.contains(fromDisk));
+        assertEquals(fromDisk.identifier(), latest.identifier());
+        assertTrue(latest.identifier().isReadOnly());
+        assertEquals(fromDisk.identifier(), latest.at(cell).identifier());
+        assertFalse(selection.contains(new TerrainRange(cell, range(4096))));
+    }
+
+    @Test
     void variedRangesOutliveSmallOnesButEventuallyAgeOut() {
         byte[] varied = range(4096);
         selection.remember(cell, varied);

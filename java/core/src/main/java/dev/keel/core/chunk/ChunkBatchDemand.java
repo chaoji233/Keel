@@ -6,6 +6,7 @@ public final class ChunkBatchDemand {
     private static final float MAX_PROBE = 20;
     private double nanosPerChunk;
     private int clearBatches;
+    private boolean warmedUp;
 
     /** Keep vanilla's response to pressure, but let sustained faster decoding retire cold samples. */
     public float update(float vanilla, int count, long elapsedNanos) {
@@ -22,10 +23,13 @@ public final class ChunkBatchDemand {
             clearBatches = 0;
             return vanilla;
         }
-        if (clearBatches == 0) nanosPerChunk = cost;
+        // Only discount cold samples until the first successful probe. After a
+        // later slowdown, keep vanilla's history when starting a new streak.
+        if (clearBatches == 0) nanosPerChunk = warmedUp ? cost : sample;
         nanosPerChunk = Math.max(sample, 0.75 * nanosPerChunk + 0.25 * sample);
         clearBatches = Math.min(3, clearBatches + 1);
         if (clearBatches < 3) return vanilla;
+        warmedUp = true;
         float recent = (float) (TARGET_NANOS / nanosPerChunk);
         return Math.max(vanilla, Math.min(recent, Math.min(MAX_PROBE, vanilla * 2)));
     }

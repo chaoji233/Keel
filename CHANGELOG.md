@@ -4,7 +4,8 @@
 
 ### Performance
 
-- On Minecraft 1.20.2 and later, clients using the negotiated chunk cache can request larger batches after three fast batches in a row. This helps chunk loading recover from a slow start on both QUIC and Keel TCP.
+- Clients with persistent terrain caching enabled compare newly received ranges directly and defer content ID calculation to the disk worker when merging snapshots.
+- On Minecraft 1.20.2 and later, clients using the negotiated chunk cache can request larger batches after three fast batches in a row. The first adjustment uses those fast batches to recover from a slow login on QUIC and Keel TCP.
 - On Minecraft 1.17 and later, compatible peers with `compression.play` enabled at QUIC login can send short scoreboard changes as compact updates. Every score still arrives in order.
 - Keel groups QUIC fragments that are already available to reduce calls into Java. Ordinary packets also skip unnecessary buffer operations during decoding.
 

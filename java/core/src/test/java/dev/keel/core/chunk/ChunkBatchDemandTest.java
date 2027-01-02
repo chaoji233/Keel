@@ -11,8 +11,20 @@ class ChunkBatchDemandTest {
         assertEquals(1.75f, demand.update(1.75f, 9, 90_000_000));
         assertEquals(4, demand.update(4, 4, 2_000_000));
         assertEquals(4, demand.update(4, 4, 2_000_000));
-        float recovered = demand.update(4, 4, 2_000_000);
-        assertTrue(recovered > 4 && recovered <= 8);
+        assertEquals(8, demand.update(4, 4, 2_000_000));
+    }
+
+    @Test void recoveryUsesTheRecentCostAndImmediatelyRespectsASlowerSample() {
+        assertEquals(1.75f, demand.update(1.75f, 9, 60_000_000));
+        assertEquals(2, demand.update(2, 1, 1_000_000));
+        assertEquals(2.5f, demand.update(2.5f, 2, 2_000_000));
+        assertEquals(6, demand.update(3, 2, 2_000_000));
+        assertEquals(4, demand.update(3, 4, 7_000_000));
+        assertEquals(3, demand.update(3, 4, 16_000_000));
+        assertEquals(3, demand.update(3, 4, 2_000_000));
+        assertEquals(3, demand.update(3, 4, 2_000_000));
+        float afterStall = demand.update(3, 4, 2_000_000);
+        assertTrue(afterStall > 3 && afterStall < 6);
     }
 
     @Test void probesRespectBothCapsAndTheMostRecentReceiveCost() {

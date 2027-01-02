@@ -12,6 +12,11 @@ public final class TerrainRange {
         this(cell, data, ByteBuffer.wrap(TerrainStore.digest(data)).asReadOnlyBuffer());
     }
 
+    /** A newly selected literal only needs a content ID if the disk worker merges it. */
+    public static TerrainRange selected(TerrainCell cell, byte[] data) {
+        return new TerrainRange(cell, data, null);
+    }
+
     private TerrainRange(TerrainCell cell, byte[] data, ByteBuffer digest) {
         this.cell = cell;
         this.data = data;
@@ -33,6 +38,6 @@ public final class TerrainRange {
     }
 
     public ByteBuffer identifier() {
-        return digest.duplicate();
+        return digest == null ? ByteBuffer.wrap(TerrainStore.digest(data)).asReadOnlyBuffer() : digest.duplicate();
     }
 }

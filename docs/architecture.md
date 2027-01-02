@@ -364,7 +364,7 @@ two cells on both axes, including an extra ring for travel. Under the
 ring. Within each area the highest-priority ranges win. A late load
 checks the most recent cell. The client skips IDs already in the current
 dimension's verified selection and sends no empty offers. Exact disk hits
-reuse verified digests. Patched ranges get new digests.
+reuse verified digests. Patched ranges are treated as new literals.
 Moving into a familiar area can trigger the
 offer later. When both peers support regional offers, the first offer reserves
 512 slots if distant candidates exist. At most four offers can append within
@@ -374,7 +374,14 @@ changed world can share coordinates, so proximity is only a hint. The
 server still looks up each range by content and the client verifies the
 reconstructed packet before delivery.
 
-`TerrainSelection` estimates how much a range would cost to transmit by
+`TerrainSelection` uses an ordered map of immutable byte views to compare
+the full contents of verified ranges. The views share the literal arrays.
+Refreshing a duplicate replaces the key as well as the entry so the old
+array can be released. For fresh literals the disk worker computes content
+IDs only when merging a previous snapshot. The file checksum and the IDs
+advertised to the server are unchanged.
+
+The client estimates how much a range would cost to transmit by
 counting distinct buckets for four-byte words in a reusable 1024-bit bitmap.
 It skips ranges with fewer than 16 occupied buckets, such as uniform light.
 Each remaining observation ranks by sequence number plus 16 times the
@@ -449,11 +456,14 @@ The server still applies its own limits to the request.
 `ChunkBatchDemand` divides the time between batch markers by the chunk
 count, including restoration and network waits. For three consecutive
 batches this cost must be below 7 ms divided by the vanilla request.
-The short-term estimate gives each new sample 25% weight and never falls
-below the latest sample. The client can then request up to twice the
-vanilla rate, capped at 20 chunks per tick. A sample at or above the cost
-threshold, an invalid sample or a vanilla rate of at least 20 restores
-vanilla feedback immediately and restarts the three-batch check.
+For the first qualifying streak, the first fast batch seeds the estimate
+so that it excludes one-time login costs. Later streaks start from the
+vanilla cost estimate to retain the effect of recent stalls. Each update
+gives the new sample 25% weight and the estimate never falls below the
+latest sample. The client can then request up to twice the vanilla rate,
+capped at 20 chunks per tick. A sample at or above the cost threshold,
+an invalid sample or a vanilla rate of at least 20 restores vanilla
+feedback immediately and restarts the three-batch check.
 
 `BatchFeedback` tracks the last 16 batch starts. Pressure builds when mean
 tick time reaches 45 ms or batches are outstanding and the smoothed ACK

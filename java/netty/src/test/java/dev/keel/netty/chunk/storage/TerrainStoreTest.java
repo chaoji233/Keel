@@ -56,8 +56,8 @@ class TerrainStoreTest {
         store.write(previous);
         TerrainCell current = TerrainCell.at(-300, 0);
         List<TerrainRange> visit = new ArrayList<>();
-        visit.add(new TerrainRange(current, previous.get(54).data()));
-        visit.add(new TerrainRange(current, ByteBuffer.allocate(256).putInt(-1).array()));
+        visit.add(TerrainRange.selected(current, previous.get(54).data().clone()));
+        visit.add(TerrainRange.selected(current, ByteBuffer.allocate(256).putInt(-1).array()));
         List<TerrainRange> combined = store.merge(visit);
         assertEquals(4096, combined.size());
         assertArrayEquals(previous.get(1).data(), combined.get(0).data());

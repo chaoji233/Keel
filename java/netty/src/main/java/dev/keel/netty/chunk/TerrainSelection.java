@@ -8,9 +8,9 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /** Select ranges for the next login without running a second compressor on the event loop. */
@@ -34,13 +34,15 @@ final class TerrainSelection {
     }
 
     private final long[] bitmap = new long[16];
-    private final Map<ByteBuffer, Entry> byDigest = new HashMap<>();
+    // Immutable literal views allow exact comparisons without hashing each range
+    // during packet restoration. Tree depth stays bounded even for similar inputs.
+    private final Map<ByteBuffer, Entry> byContent = new TreeMap<>();
     private final TreeSet<Entry> byRank = new TreeSet<>(Comparator
             .comparingLong((Entry e) -> e.rank).thenComparingLong(e -> e.seen));
     private long sequence;
 
     boolean contains(TerrainRange range) {
-        return !byDigest.isEmpty() && byDigest.containsKey(range.identifier());
+        return !byContent.isEmpty() && byContent.containsKey(ByteBuffer.wrap(range.data()));
     }
 
     void remember(TerrainCell cell, byte[] data) {
@@ -59,22 +61,23 @@ final class TerrainSelection {
         if (byRank.size() == TerrainStore.LIMIT && rank < byRank.first().rank) {
             return;
         }
-        TerrainRange range = pinned != null && pinned.data() == data ? pinned.at(cell) : new TerrainRange(cell, data);
-        ByteBuffer key = range.identifier();
-        Entry previous = byDigest.get(key);
+        TerrainRange range = pinned != null && pinned.data() == data ? pinned.at(cell) : TerrainRange.selected(cell, data);
+        ByteBuffer key = ByteBuffer.wrap(data);
+        // Replace the key too, so an equal literal cannot keep the old array alive.
+        Entry previous = byContent.remove(key);
         // Keep frequently revisited terrain through a short trip without permanently pinning it.
         if (previous != null) {
             long previousBonus = previous.rank - previous.seen - (long) variety * VARIETY_WEIGHT;
             rank += Math.min(2048, 512 + Math.max(0, previousBonus));
         }
         Entry entry = new Entry(range, key, seen, rank);
-        byDigest.put(entry.key, entry);
+        byContent.put(entry.key, entry);
         if (previous != null) {
             byRank.remove(previous);
         }
         byRank.add(entry);
         if (byRank.size() > TerrainStore.LIMIT) {
-            byDigest.remove(byRank.pollFirst().key);
+            byContent.remove(byRank.pollFirst().key);
         }
     }
 
