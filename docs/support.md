@@ -153,6 +153,7 @@ library. A missing native library leaves vanilla TCP available.
 | Terrain reuse, saved snapshots and regional offers | Yes | Yes | Yes | No |
 | Entity updates and repeated mod channel headers | Yes | Yes | Yes | No |
 | [Sparse block entity and mod updates](protocol.md#sparse-updates) | Yes | Yes | Yes | No |
+| [Short score updates](protocol.md#sparse-updates) | Minecraft 1.17 and later | No | Only after switching from QUIC | No |
 | Nearby chunk priority | Yes | Yes | Yes | No Keel scheduling |
 | Batch pacing and flight prediction | 764–779 | No | 764–779 | No Keel scheduling |
 | Adaptive terrain Zstd | Optional | No | No | No |
@@ -165,7 +166,11 @@ large packet fragments (bit 18), TCP recovery (bit 19) and [automatic transport 
 (bit 20, Minecraft 1.17 and later) independently. With bit 21, switching to
 TCP can start replay before confirmation. Bit 22 allows the server to
 request a switch during play on an Auto session with bits 10 and 20.
-Older peers can use the features they share. Small-write batching is a server scheduling setting.
+Bit 23 permits short score updates when both peers enable play compression
+at QUIC login. Older peers can use the features they share. See
+[performance features by version](configuration.md#performance-features-by-version)
+for the settings that control score updates and chunk scheduling.
+Small-write batching is a server scheduling setting.
 It requires no new wire format and adds no wait to uploads.
 
 Keep TCP available for ordinary clients and fallback. Forward UDP on the same

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- On Minecraft 1.20.2 and later, clients using the negotiated chunk cache can request larger batches after three fast batches in a row. This helps chunk loading recover from a slow start on both QUIC and Keel TCP.
+- On Minecraft 1.17 and later, compatible peers with `compression.play` enabled at QUIC login can send short scoreboard changes as compact updates. Every score still arrives in order.
+- Keel groups QUIC fragments that are already available to reduce calls into Java. Ordinary packets also skip unnecessary buffer operations during decoding.
+
+### Fixed
+
+- Fixed slow terrain loading after a sustained increase in latency on QUIC connections using BBR. On Minecraft 1.20.2 and later, the server can adjust its terrain pacing when the previous minimum latency is no longer representative.
+- On Minecraft 1.21 and 1.21.1, repeated chunk unload attempts could consume the rest of a server tick. With `chunks.prioritize` enabled, the server defers repeat attempts during active chunk tracking while still processing mandatory work.
+
+See [performance features by version](docs/configuration.md#performance-features-by-version) for settings and transport requirements.
+
 ## 0.2.0 — 2027-01-02
 
 ### Added

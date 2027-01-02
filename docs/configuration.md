@@ -194,7 +194,7 @@ you have [measured a representative session](measurement.md#checking-the-hud-est
 | `compression.level` | `3` | Outgoing Zstd level, −7 to 19. Higher levels generally cost more CPU. |
 | `compression.windowLog` | `22` | Outgoing Zstd history window as a power of two in bytes, 10–27. Defaults to 4 MiB on all targets. |
 | `compression.maxPeerWindowLog` | `24` | Largest peer window accepted, 10–27. Default 16 MiB. A larger requested window prevents negotiation. |
-| `compression.play` | `true` | Lossless entity movement, rotation, velocity, teleport, standalone light, repeated mod channel headers and sparse block entity or custom payload updates. |
+| `compression.play` | `true` | Lossless entity movement, rotation, velocity, teleport, standalone light, repeated mod channel headers and sparse block entity or custom payload updates. Also enables [short score updates](#performance-features-by-version) on compatible QUIC sessions. |
 | `compression.adaptive` | `false` | Allow Zstd level 6 on selected bandwidth-limited QUIC terrain batches. Requires both peers to opt in, chunk caching, server level 3 and a bandwidth signal. Uses extra CPU and memory. |
 | `chunkCache.enabled` | `true` | Reuse terrain and light data on Keel connections. Disabling it also disables dependent terrain features. |
 | `chunkCache.retention` | `true` | Allow compact revisit records and up to 10 MiB of session dictionary payload per side per connection. Otherwise the limit is 8 MiB. |
@@ -204,7 +204,22 @@ you have [measured a representative session](measurement.md#checking-the-hud-est
 | `chunkCache.regionalOffers` | `true` | Allow up to four terrain offers as the player travels, sharing one limit of 2,048 IDs. |
 
 These limits count cached payload. They exclude metadata, compression workspaces,
-buffers and other game memory. Chunk unloading and simulation follow Minecraft's rules.
+buffers and other game memory. Minecraft still decides which chunks to unload.
+
+## Performance features by version
+
+| Feature | Minecraft | Transport | Requirements |
+|---|---|---|---|
+| [Receive batching](architecture.md#quic-data-path) | All supported versions | QUIC | Automatic. Only joins fragments already available, even with `network.batchSmallWrites=false`. |
+| [Short score updates](protocol.md#sparse-updates) | 1.17 and later | QUIC at login | Both peers support short updates and enable `compression.play`. A session that switches to TCP keeps this feature. |
+| [Larger client batch requests](architecture.md#batch-pacing) | 1.20.2 and later | QUIC or Keel TCP | Both peers negotiate the cache with `chunkCache.enabled=true`. The client must receive three consecutive fast batches. |
+| [RTT baseline adjustment for terrain](architecture.md#batch-pacing) | 1.20.2 and later | QUIC | Server uses `network.congestion=bbr` and `chunks.prioritize=true`. Applies after a sustained increase in latency. |
+| [Deferred unload retries](architecture.md#unload-retries-on-121-and-1211) | 1.21 and 1.21.1 only | QUIC or Keel TCP | Server enables `chunks.prioritize`. A Keel tracking request activates the limit for 40 ticks in that level. |
+
+Setting `chunks.prioritize=false` on the server disables server pacing and
+ranking. Clients can still request larger batches. To restore vanilla
+requests, set `chunkCache.enabled=false` on either peer and reconnect.
+This also disables terrain and light reuse for that connection.
 
 ## Server chunk scheduling
 
@@ -212,6 +227,10 @@ On 1.7.10, `chunks.prioritize` orders the player's pending bulk list. On 1.12.2
 it ranks the shared load and send queues. From 1.16.5 through 1.20.1 it orders
 newly tracked positions within the same server call. Batch pacing and flight
 deferral require the chunk acknowledgements introduced in 1.20.2.
+
+On 1.21 and 1.21.1, the [unload retry limit](architecture.md#unload-retries-on-121-and-1211)
+affects the level's shared queue, including chunks outside the requesting
+player's view. Mandatory backlog processing and explicit saves still run.
 
 Through 1.20.1, `compression.adaptive` can use QUIC queue depth and round-trip
 time (RTT) at server level 3. Interaction awareness suspends this extra
