@@ -80,6 +80,36 @@ class ChunkPacerTest {
     }
 
     @Test
+    void compactBatchOnlyDiscountsTheNextRefillOnADrainedFastPath() {
+        ChunkPacer bbr = afterGap(4);
+        // Four 36-byte chunks leave a smoothed cost of 2,432 bytes. Discount it once.
+        assertEquals(11, bbr.limit(11, 144, 5_000, 100, 64 << 10, 0, false, 0, 144));
+        assertEquals(5, bbr.limit(20, 144, 5_000, 100, 64 << 10, 0, false, 0, 144));
+        // At 5 ms a 1,200-byte window allows 12,000 bytes per tick at the full cost.
+        assertEquals(5, afterGap(4).limit(11, 144, 5_000, 100, 1200, 0, false, 0, 144));
+    }
+
+    @Test
+    void smallOrUnconfirmedSamplesCannotTriggerACompactBatchProbe() {
+        assertEquals(6, afterGap(1).limit(11, 36, 1_000, 100, 64 << 10, 0, false, 0, 36));
+        assertEquals(6, afterGap(4).limit(11, 1028, 1_000, 100, 64 << 10, 0, false, 0, 1028));
+        assertEquals(6, afterGap(4).limit(11, 144, 1_000, 100, 64 << 10, 1, false, 0, 144));
+        assertEquals(6, afterGap(4).limit(11, 144, 1_000, 100, 64 << 10, 0, false, 0, 0));
+        assertEquals(6, afterGap(4).limit(11, 144, 5_001, 100, 64 << 10, 0, false, 0, 144));
+        assertEquals(6, afterGap(4).limit(11, 144, 1_000, 100, 64 << 10, 0, false, 0, 144, 35_000_000));
+        assertTrue(afterGap(4).limit(11, 144, 1_000, 100, 64 << 10, 0, false, 1, 144) <= 6);
+        assertTrue(afterGap(4).limit(11, 144, 1_000, 100, 64 << 10, 0, true, 0, 144) <= 6);
+    }
+
+    private static ChunkPacer afterGap(int count) {
+        ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
+        bbr.limit(1, 0, 1_000, 100, 64 << 10, 0);
+        assertEquals(4, bbr.limit(10, 0, 1_000, 100, 64 << 10, 0));
+        bbr.sent(10, 0, count);
+        return bbr;
+    }
+
+    @Test
     void aLargeEncodedBatchDefersTerrainButCannotStarveIt() {
         ChunkPacer bbr = new ChunkPacer("bbr", new TerrainPool());
         assertEquals(4, bbr.limit(1, 0, 80_000, 80_000, 1 << 20, 0));

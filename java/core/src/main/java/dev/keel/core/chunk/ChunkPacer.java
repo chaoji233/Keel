@@ -88,10 +88,12 @@ public final class ChunkPacer {
         previousTick = tick;
         previousUdp = udpSent;
         long used = 0;
+        boolean compactBatch = false;
         if (lastCount > 0 && tick - lastTick == 1 && wireBytes > lastBytes) {
             // Includes other traffic in the same tick. A busy tick should leave less room for terrain.
             used = wireBytes - lastBytes;
             double sample = (double) used / lastCount;
+            compactBatch = lastCount > 1 && sample <= MIN_COST / 2;
             cost += 0.25 * (Math.max(MIN_COST, Math.min(MAX_COST, sample)) - cost);
         }
         lastCount = 0;
@@ -110,7 +112,12 @@ public final class ChunkPacer {
         int allowance = Integer.MAX_VALUE;
         if (budget != null) {
             boolean clearTransport = !interacting && queued == 0;
-            allowance = budget.limit(tick, used, rttMicros, base, cost, tickNanos, clearTransport, progress,
+            // Compact revisits can drain well below the refill needed to grow the rate.
+            // Probe for one tick only, preserving the usual estimate for the window and fresh terrain.
+            boolean probe = compactBatch && clearTransport && progress && pendingAcks == 0
+                    && TerrainPool.fastPath(rttMicros, tickNanos);
+            double budgetCost = probe ? Math.max(MIN_COST, cost / 2) : cost;
+            allowance = budget.limit(tick, used, rttMicros, base, budgetCost, tickNanos, clearTransport, progress,
                     pendingAcks, steadyFlight);
             // Share the learned path delay with the ACK timer only. Keep the original
             // in-flight cap even if a steady external queue looks like a route change.
